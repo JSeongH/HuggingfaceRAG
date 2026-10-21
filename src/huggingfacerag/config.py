@@ -1,0 +1,33 @@
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+# 경로
+# config.py 파일을 옮기지 말것. 옮긴다면 parents[2] 수정할것.
+# config.py -> <root>/src/huggingfacerag/config.py -> parents[2] = <root>
+ROOT_DIR = Path(__file__).resolve().parents[2]
+DATA_DIR = ROOT_DIR / "data"
+RAW_DIR = DATA_DIR / "raw"
+UPLOAD_DIR = DATA_DIR / "uploads"
+VECTORDB_DIR = DATA_DIR / "vectordb"
+
+load_dotenv(ROOT_DIR / ".env")
+
+
+# ---------- OpenAI 호환 API ----------
+LLM_API_KEY = os.getenv("LLM_API_KEY")
+LLM_BASE_URL = "https://api.openai.com/v1"
+if not LLM_API_KEY:
+    raise RuntimeError("LLM_API_KEY가 없습니다. .env 파일을 확인해주세요.")
+
+# ---------- Model ----------
+MODEL_NAME = "gpt-5-nano"
+EMBEDDING_MODEL = "text-embedding-3-small"
+# 긴 답변의 경우 최대 32.2초 + 여유시간해서 1분
+REASONING_TIMEOUT = 60
+
+# Huggingface Model URL
+HF_MODEL_URL = "https://huggingface.co/models"
+
+
+
