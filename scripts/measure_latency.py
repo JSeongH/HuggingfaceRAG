@@ -13,7 +13,7 @@ for name, prompt in prompts.items():
     for i in range(3):
         start = time.perf_counter()
         client.chat.completions.create(
-            model=config.MODEL_NAME,
+            model=config.CHAT_MODEL,
             messages=[{"role" : "user",
                        "content" : prompt}],
         )
