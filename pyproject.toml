@@ -1,0 +1,25 @@
+[project]
+name = "huggingfacerag"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "JSeongH", email = "sungho9807@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "chromadb>=1.5.9",
+    "datasets>=5.1.0",
+    "huggingface-hub>=2.2.0",
+    "langchain>=1.4.6",
+    "langchain-openai>=1.7.2",
+    "python-dotenv>=1.2.4",
+    "streamlit>=1.66.0",
+]
+
+[project.scripts]
+huggingfacerag = "huggingfacerag:main"
+
+[build-system]
+requires = ["uv_build>=0.13.4,<0.14.0"]
+build-backend = "uv_build"
