@@ -26,6 +26,8 @@ EMBEDDING_MODEL = "text-embedding-3-small"
 # 긴 답변의 경우 최대 32.2초 + 여유시간해서 1분
 CHAT_TIMEOUT = 60
 
-
+# ---------- HuggingFace ----------
+HF_ORG = "openai"
+HF_BASE_URL = "https://huggingface.co/"
 
 
