@@ -41,6 +41,14 @@
 ### 5단계: 답변 캐시 (`CACHE_THRESHOLD`는 실험으로 정하기)
 ### 6단계: 근거 검증, 파일 업로드, 만료 처리
 
+## 확장할 때 할 일 (다른 조직 모델 추가 시)
+
+2026-10-22 BAAI/bge-m3, Qwen2.5-7B-Instruct, gemma-3-1b-it, all-MiniLM-L6-v2, DeepSeek-R1 확인 결과:
+- `card_data` 필드 이름은 HF 표준이라 그대로 통함. 값 타입(str/list)이 섞여 있지만 `isinstance` 처리로 해결됨
+- `card_data`에 빠진 값이 있음 (DeepSeek-R1 `pipeline_tag`, bge-m3 `library_name`) → raw에 API 값(`pipeline_tag`, `library_name`, `tags`)도 저장하고 "카드 우선, 없으면 API" 대체 규칙 적용 (1-5 설계)
+- 수집 대상을 `HF_ORG` 하나 → 조직/모델 목록으로
+- 데이터가 늘면 `search_experiment.py`로 `MAX_DISTANCE`·`TOP_K` 다시 측정
+
 ## 결정 기록 (값과 근거)
 
 | 날짜 | 항목 | 값 | 근거 |
