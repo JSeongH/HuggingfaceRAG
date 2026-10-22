@@ -8,7 +8,9 @@ def render_message(message: dict) -> None:
     with st.chat_message(message["role"]):
         st.markdown(message["content"])
         for source in message.get("sources", []):
-            st.markdown(f"[{source["no"]}] [{source["title"]}]({source["url"]})")
+            nos = "".join(f"[{n}]" for n in source["nos"])
+            st.markdown(f"{nos} [{source['title']}]({source['url']})")
+
 
 st.title("오픈소스 AI 모델 검색기")
 if "messages" not in st.session_state:

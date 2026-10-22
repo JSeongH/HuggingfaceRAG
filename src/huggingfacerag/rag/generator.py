@@ -1,3 +1,5 @@
+import re
+
 from huggingfacerag.llm import get_chat_model
 from huggingfacerag.search.retriever import retrieve
 
@@ -26,6 +28,22 @@ def build_context(hits: list[dict]) -> str:
     return "\n\n".join(blocks)
 
 
+def cited_sources(text: str, hits: list[dict]) -> list[dict]:
+    """ 답변이 인용한 번호의 출처만 남기고, 같은 URL은 번호를 모아 하나로 묶는다. """
+    cited = {int(n) for n in re.findall(r"\[(\d+)\]", text)}
+
+    grouped = {}
+    for i, hit in enumerate(hits, start=1):
+        if i not in cited:
+            continue
+        meta = hit["metadata"]
+        url = meta["source_url"]
+        if url not in grouped:
+            grouped[url] = {"nos": [], "title": meta["title"], "url": url}
+        grouped[url]["nos"].append(i)
+    return list(grouped.values())
+
+
 def answer(question: str) -> dict:
     hits = retrieve(question)
     if not hits:
@@ -37,8 +55,8 @@ def answer(question: str) -> dict:
         ("human", user_prompt),
     ])
 
-    sources = [
-        {"no": i, "title": h["metadata"]["title"], "url": h["metadata"]["source_url"]}
-        for i, h in enumerate(hits, start=1)
-    ]
-    return {"answer": response.content, "sources": sources}
+    text = response.content
+    sources = cited_sources(text, hits)
+    if not sources:
+        return {"answer": NO_EVIDENCE_ANSWER, "sources": []}
+    return {"answer": text, "sources": sources}
