@@ -27,3 +27,10 @@ chunks = split_document(doc)
 print(f"\n청크 {len(chunks)}개")
 print(chunks[0]["id"])
 print(chunks[0]["metadata"])
+
+
+from huggingfacerag.store.vectordb import get_collection
+
+col = get_collection()
+print(f"\n컬렉션: {col.name}, 저장된 청크: {col.count()}개")
+print("같은 객체인가?", get_collection() is col)

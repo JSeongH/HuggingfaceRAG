@@ -36,3 +36,5 @@ HF_BASE_URL = "https://huggingface.co/"
 CHUNK_SIZE = 1000
 CHUNK_OVERLAP = CHUNK_SIZE // 10
 
+# ---------- Vector DB ----------
+COLLECTION_NAME = "model_documents"
