@@ -6,7 +6,7 @@
 
 **기간: 2026-10-21 ~ 2026-10-23.** 진행 방식은 원래대로(힌트 → 직접 작성 → 리뷰). Claude는 마감을 고려해 조언하고, 막히면 사용자가 요청할 때만 더 구체적으로 돕는다. 범위는 6단계까지.
 
-1. **2-1 과제**: `ingest/loaders.py`로 openai 모델 카드 수집 → `data/raw/`에 JSON 저장
+1. **2-2 과제**: 청크 나누기(`ingest/chunker.py`) + Chroma 저장(`store/vectordb.py`, `ingest/indexer.py`)
 
 ## 커리큘럼
 
@@ -29,8 +29,8 @@
 - [x] 1단계 정리: 안 쓰는 `HF_MODEL_URL`, `WIKI_CONTACT`, `scripts/main.py` 삭제. `measure_latency.py`의 OpenAI 직접 호출 이유 주석
 
 ### 2단계: 내부 RAG
-- [ ] 2-1. 수집: `ingest/loaders.py` (모델 목록 → 모델 카드 → raw JSON) **← 현재**
-- [ ] 2-2. 청크 + 저장: `ingest/chunker.py`, `store/vectordb.py`, `ingest/indexer.py`
+- [x] 2-1. 수집: `ingest/loaders.py` + `scripts/collect.py` → 39개 중 37개 저장 (jukebox 2개는 README 없음, 404)
+- [ ] 2-2. 청크 + 저장: `ingest/chunker.py`, `store/vectordb.py`, `ingest/indexer.py` **← 현재**
 - [ ] 2-3. 검색: `search/retriever.py`, `TOP_K`·`SIM_THRESHOLD` 실험
 - [ ] 2-4. 근거 달린 답변: `rag/generator.py`, 근거 없으면 거절
 
@@ -57,6 +57,9 @@
 | 2026-10-22 | `downloads`·`likes` | 처음엔 넣지 않음 | 답변 근거로 쓰이지 않고, 매일 바뀌어 저장하면 곧 틀린 값이 됨 |
 | 2026-10-22 | 진행 방식 | 원래 방식 유지 + 시간 제약 고려 조언 | 사용자가 직접 작성하며 배우는 것을 우선. 막히면 사용자가 요청 |
 | 2026-10-22 | 벡터 DB | chromadb 직접 사용 (임베딩은 `get_embeddings()`로 직접 계산해 전달) | 이미 설치됨. Chroma 기본 임베딩 함수를 쓰면 우리 모델과 차원이 달라짐 |
+| 2026-10-22 | raw 파일 이름 | `model_id`의 `/` → `--` | HF 캐시와 같은 방식. HF는 이름에 `--`를 금지해서 되돌릴 때 헷갈리지 않음. `.`은 이름에 쓰일 수 있고(`Qwen2.5`) `\`는 Windows 경로 구분자 |
+| 2026-10-22 | 모델 카드 본문 | `card.text` (YAML 제외) | `card.content`는 YAML 포함 → `card_data`와 중복되고 widget URL 같은 잡음이 임베딩됨 |
+| 2026-10-22 | `HF_BASE_URL` | `https://huggingface.co/` | `model_id`에 조직 이름이 이미 들어 있음. 틀린 값은 쓰는 쪽에서 보정하지 말고 값 자체를 고친다 |
 | 2026-10-21 | 상수 이름 | "무엇에 쓰는가" 기준 (`CHAT_*`, `EMBEDDING_*`) | `REASONING_TIMEOUT`은 모델의 동작 방식이라 모델을 바꾸면 어색해짐 |
 
 ## 메타데이터 탐색 메모 (1-5 참고용)
@@ -69,6 +72,7 @@
 - 필드를 추가할 때 쓸 대체 규칙: 카드 값 우선 → 없으면 `pipeline_tag`는 API 속성, `license`는 태그의 `license:` 접두어, `language`는 태그 속 접두어 없는 언어 코드(`en`, `ko`...)에서. **필드마다 대체 출처가 다르다**
 - `card_data.tags`(작성자가 쓴 몇 개) ≠ API `tags`(허브가 자동으로 붙인 100여 개 포함). 요약/상세 관계가 아니다
 - chromadb 1.5.9 확인: 메타데이터에 리스트·None 넣기 가능. 컬렉션 이름은 3자 이상. 기본 임베딩 함수가 자동으로 붙음
+- 카드 본문 길이(2026-10-22): 최소 761자(clip-vit-large-patch14-336) ~ 최대 20,916자(whisper-large-v3). 짧은 카드로는 답하기 어려움 → 4단계 외부 검색의 필요성
 - 0은 빈 값이 아니다: `downloads=0`을 `if not value`로 판단하면 덮어쓰게 됨
 - 원본 수정 시각(`lastModified`) ≠ 수집 시각. HF는 `sha`로, 웹·업로드는 본문 해시로 변경 감지
 
@@ -87,3 +91,7 @@
 - 바꾸는 비용이 작으면 작게 시작해서 써 보며 늘리는 게 낫다. 단, 원본은 보관해 둔다.
 - 확인 스크립트는 확인만 한다. 반드시 있어야 하는 것(❌)과 나중에 생기는 것(⚠️)을 구분한다. 실패해도 "정상"이라고 말하는 확인 스크립트는 없는 것보다 위험하다.
 - `if 리스트:`는 "비어 있지 않은가"를 묻는다. "모두 참인가"는 `all()`.
+- `dict(x)`는 `x`에 `keys()`가 없으면 `x[0]`, `x[1]`...로 꺼내려 한다. 딕셔너리처럼 보여도 딕셔너리가 아닐 수 있다 → 라이브러리가 주는 `to_dict()`를 쓴다.
+- 전부 실패하면 데이터가 아니라 코드 문제다. `except Exception`으로 넓게 잡을 땐 에러 메시지까지 출력한다.
+- "아무 일도 안 일어남" = 반복할 대상이 비어 있는 경우가 많다. 개수부터 출력해 본다.
+- 상수 하나를 두 용도로 쓰다가 한쪽에 맞춰 고치면 다른 쪽이 깨진다.

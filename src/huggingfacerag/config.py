@@ -30,4 +30,9 @@ CHAT_TIMEOUT = 60
 HF_ORG = "openai"
 HF_BASE_URL = "https://huggingface.co/"
 
+# ---------- Chunk ----------
+# whisper 카드(20,916자) 실험: 300 → 102개(맥락 부족), 1000 → 27개, 3000 → 8개(주제 섞임)
+# 임시값. 2-3 검색 실험 후 확정
+CHUNK_SIZE = 1000
+CHUNK_OVERLAP = CHUNK_SIZE // 10
 
