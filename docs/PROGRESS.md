@@ -1,12 +1,12 @@
 # 진행 상황
 
-마지막 업데이트: 2026-10-21
+마지막 업데이트: 2026-10-22
 
 ## 다음에 할 일 (여기부터 이어서)
 
-1. **1-5 과제**: 문서 1개(HF 모델 카드 / 웹 검색 결과 / 업로드 파일)를 모두 담는 필드 목록을 표로 설계
-   - 표 형식: 필드 이름 | 예시 값 | 왜 필요한가 | 셋 중 없을 수도 있는가
-   - 생각할 것: 근거 표시에 필요한 것, 미리 넣은 문서와 검색으로 얻은 문서 구분, 웹 문서의 최신성, 내용 변경 감지, 업로드 파일의 `model_id`
+**기간: 2026-10-21 ~ 2026-10-23.** 진행 방식은 원래대로(힌트 → 직접 작성 → 리뷰). Claude는 마감을 고려해 조언하고, 막히면 사용자가 요청할 때만 더 구체적으로 돕는다. 범위는 6단계까지.
+
+1. **2-1 과제**: `ingest/loaders.py`로 openai 모델 카드 수집 → `data/raw/`에 JSON 저장
 
 ## 커리큘럼
 
@@ -24,12 +24,15 @@
 - [x] 1-2. API 키 설정: `os.getenv`로 한 번 읽고 없으면 `RuntimeError` (fail-fast)
 - [x] 1-3. 모델·타임아웃 설정: `CHAT_MODEL`, `EMBEDDING_MODEL`, `CHAT_TIMEOUT` (측정 근거로 결정)
 - [x] 1-4. llm.py: `get_chat_model()`, `get_embeddings()` + `@lru_cache` (`a is b` → True 확인), `temperature` 제거
-- [ ] 1-5. schema.py: **현재 단계.** HF API 탐색 코드는 `scripts/explore.py`로 분리 완료 → 필드 설계 과제 진행 중
-- [ ] 1-6. `scripts/check_setup.py`로 1단계 전체 확인 (파일은 있고 내용은 비어 있음)
+- [x] 1-5. 메타데이터 방향 결정: 최소 필드로 시작하고 기능이 필요할 때 추가 (아래 결정 기록). `schema.py`는 2단계 저장 코드와 함께 작성
+- [x] 1-6. `scripts/check_setup.py`: 필수 폴더 ❌ / 나중에 생기는 폴더 ⚠️ 구분, 키 검사는 config import 에러로 대신, `all()`로 종합 판단, 실패 시 `exit(1)`
+- [x] 1단계 정리: 안 쓰는 `HF_MODEL_URL`, `WIKI_CONTACT`, `scripts/main.py` 삭제. `measure_latency.py`의 OpenAI 직접 호출 이유 주석
 
 ### 2단계: 내부 RAG
-- [ ] vectordb.py, ingest/(loaders, chunker, indexer), retriever, generator, cli seed/ask
-- [ ] `TOP_K`, `SIM_THRESHOLD`, `MIN_HITS`는 실험으로 정하기
+- [ ] 2-1. 수집: `ingest/loaders.py` (모델 목록 → 모델 카드 → raw JSON) **← 현재**
+- [ ] 2-2. 청크 + 저장: `ingest/chunker.py`, `store/vectordb.py`, `ingest/indexer.py`
+- [ ] 2-3. 검색: `search/retriever.py`, `TOP_K`·`SIM_THRESHOLD` 실험
+- [ ] 2-4. 근거 달린 답변: `rag/generator.py`, 근거 없으면 거절
 
 ### 3단계: Streamlit UI
 ### 4단계: 외부 검색 → 저장 → 재질문 시 내부로 답변
@@ -49,6 +52,11 @@
 | 2026-10-21 | `EMBEDDING_MODEL` | text-embedding-3-small | API에서 동작 확인, 1536차원, 약 0.4초 |
 | 2026-10-21 | temperature | 지정 안 함 | gpt-5-nano는 미지원(API 직접 호출 시 400). LangChain은 경고 없이 삭제함 (`langchain_openai/chat_models/base.py` `validate_temperature`). 적용되지 않는 설정은 코드에 남기지 않는다 |
 | 2026-10-21 | 타임아웃 분리 | 필요할 때 추가 | 성격이 다른 작업(채팅 30초 vs 임베딩 0.4초)은 따로 둔다. 단, 쓰이기 전엔 만들지 않는다(YAGNI) |
+| 2026-10-22 | 메타데이터 설계 방식 | 최소 필드로 시작(`model_id`, 출처 URL, 제목), 기능이 필요로 할 때 추가 | 미리 전부 설계하려니 상상에 의존하게 됨. 데이터가 적고(openai 39개) 임베딩이 싸서(약 0.4초/건) 나중에 다시 저장하는 비용이 작음. 출처 URL·제목은 요구사항 2(근거 필수) 때문에 처음부터 필요 |
+| 2026-10-22 | API 원본 보관 | `data/raw/`에 응답 JSON 통째로 저장 | 필드를 나중에 추가할 때 HF를 다시 호출하지 않고 원본에서 꺼내기 위해 |
+| 2026-10-22 | `downloads`·`likes` | 처음엔 넣지 않음 | 답변 근거로 쓰이지 않고, 매일 바뀌어 저장하면 곧 틀린 값이 됨 |
+| 2026-10-22 | 진행 방식 | 원래 방식 유지 + 시간 제약 고려 조언 | 사용자가 직접 작성하며 배우는 것을 우선. 막히면 사용자가 요청 |
+| 2026-10-22 | 벡터 DB | chromadb 직접 사용 (임베딩은 `get_embeddings()`로 직접 계산해 전달) | 이미 설치됨. Chroma 기본 임베딩 함수를 쓰면 우리 모델과 차원이 달라짐 |
 | 2026-10-21 | 상수 이름 | "무엇에 쓰는가" 기준 (`CHAT_*`, `EMBEDDING_*`) | `REASONING_TIMEOUT`은 모델의 동작 방식이라 모델을 바꾸면 어색해짐 |
 
 ## 메타데이터 탐색 메모 (1-5 참고용)
@@ -57,6 +65,12 @@
 - `BAAI/bge-m3`: 다국어 모델인데 `card_data.language`가 `None` → **메타데이터는 자주 비어 있다.** 다른 필드(`tags`)에서 보충하고, 없어도 에러가 나지 않게 설계
 - `tags`에는 `arxiv:`, `license:`, `region:` 같은 접두어로 여러 종류가 섞여 있음
 - `downloads`·`likes`는 매일 바뀌는 값이라 카드 본문(임베딩 대상)과 분리해서 관리
+- openai 모델 39개 조사(2026-10-22): `card_data.pipeline_tag` 비어 있음 20개(있을 땐 API 값과 100% 일치), `language` 비어 있음 27개, `license` 비어 있음 6개, `widget` 있음 16개(데모 입력 예시라 근거로 쓸 일 거의 없음)
+- 필드를 추가할 때 쓸 대체 규칙: 카드 값 우선 → 없으면 `pipeline_tag`는 API 속성, `license`는 태그의 `license:` 접두어, `language`는 태그 속 접두어 없는 언어 코드(`en`, `ko`...)에서. **필드마다 대체 출처가 다르다**
+- `card_data.tags`(작성자가 쓴 몇 개) ≠ API `tags`(허브가 자동으로 붙인 100여 개 포함). 요약/상세 관계가 아니다
+- chromadb 1.5.9 확인: 메타데이터에 리스트·None 넣기 가능. 컬렉션 이름은 3자 이상. 기본 임베딩 함수가 자동으로 붙음
+- 0은 빈 값이 아니다: `downloads=0`을 `if not value`로 판단하면 덮어쓰게 됨
+- 원본 수정 시각(`lastModified`) ≠ 수집 시각. HF는 `sha`로, 웹·업로드는 본문 해시로 변경 감지
 
 ## 배운 것
 
@@ -69,3 +83,7 @@
 - 모듈 최상위 코드는 import할 때마다 실행된다 → 테스트 코드는 `scripts/`에.
 - "에러가 안 났다" ≠ "설정이 적용됐다". **print로 값 확인 → 로그로 실제 요청 확인 → 소스 코드 읽기** 순서로 좁혀 간다.
 - 문서의 예시(docstring)는 일반적인 경우 기준이다. 예외 처리는 소스 코드 안에 숨어 있다.
+- 메타데이터 필드는 "나중에 어떤 질문에 답해야 하는가"에서 거꾸로 정한다. 질문이 없으면 필드도 필요 없다.
+- 바꾸는 비용이 작으면 작게 시작해서 써 보며 늘리는 게 낫다. 단, 원본은 보관해 둔다.
+- 확인 스크립트는 확인만 한다. 반드시 있어야 하는 것(❌)과 나중에 생기는 것(⚠️)을 구분한다. 실패해도 "정상"이라고 말하는 확인 스크립트는 없는 것보다 위험하다.
+- `if 리스트:`는 "비어 있지 않은가"를 묻는다. "모두 참인가"는 `all()`.
