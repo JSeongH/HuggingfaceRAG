@@ -21,3 +21,10 @@ for q in QUESTIONS:
         meta = hit["metadata"]
         preview = hit["text"][:60].replace("\n", " ")
         print(f"{hit["distance"]:.3f} {meta["model_id"]}::{meta["chunk_index"]} | {preview}")
+
+
+from huggingfacerag.search.retriever import retrieve
+
+print("\n===== retrieve (MAX_DISTANCE 적용) =====")
+for q in QUESTIONS:
+    print(f"{len(retrieve(q))}개 | {q}")
