@@ -6,7 +6,7 @@
 
 **기간: 2026-10-21 ~ 2026-10-23.** 진행 방식은 원래대로(힌트 → 직접 작성 → 리뷰). Claude는 마감을 고려해 조언하고, 막히면 사용자가 요청할 때만 더 구체적으로 돕는다. 범위는 6단계까지.
 
-1. **2-2 과제**: 청크 나누기(`ingest/chunker.py`) + Chroma 저장(`store/vectordb.py`, `ingest/indexer.py`)
+1. **2-3 과제**: 질문으로 검색(`search/retriever.py`), `TOP_K`·`SIM_THRESHOLD` 실험, `CHUNK_SIZE` 확정
 
 ## 커리큘럼
 
@@ -30,8 +30,8 @@
 
 ### 2단계: 내부 RAG
 - [x] 2-1. 수집: `ingest/loaders.py` + `scripts/collect.py` → 39개 중 37개 저장 (jukebox 2개는 README 없음, 404)
-- [ ] 2-2. 청크 + 저장: `ingest/chunker.py`, `store/vectordb.py`, `ingest/indexer.py` **← 현재**
-- [ ] 2-3. 검색: `search/retriever.py`, `TOP_K`·`SIM_THRESHOLD` 실험
+- [x] 2-2. 청크 + 저장: `chunker.py`(split_document) → `vectordb.py`(get_collection) → `indexer.py`(index_document) + `scripts/index_raw.py`. 37개 문서 → 509청크, 두 번 실행해도 509 (고정 id + upsert)
+- [ ] 2-3. 검색: `search/retriever.py`, `TOP_K`·`SIM_THRESHOLD` 실험 **← 현재**
 - [ ] 2-4. 근거 달린 답변: `rag/generator.py`, 근거 없으면 거절
 
 ### 3단계: Streamlit UI
@@ -60,6 +60,10 @@
 | 2026-10-22 | raw 파일 이름 | `model_id`의 `/` → `--` | HF 캐시와 같은 방식. HF는 이름에 `--`를 금지해서 되돌릴 때 헷갈리지 않음. `.`은 이름에 쓰일 수 있고(`Qwen2.5`) `\`는 Windows 경로 구분자 |
 | 2026-10-22 | 모델 카드 본문 | `card.text` (YAML 제외) | `card.content`는 YAML 포함 → `card_data`와 중복되고 widget URL 같은 잡음이 임베딩됨 |
 | 2026-10-22 | `HF_BASE_URL` | `https://huggingface.co/` | `model_id`에 조직 이름이 이미 들어 있음. 틀린 값은 쓰는 쪽에서 보정하지 말고 값 자체를 고친다 |
+| 2026-10-22 | `CHUNK_SIZE` / `CHUNK_OVERLAP` | 1000 / 100 (임시) | whisper 카드 실험: 300 → 102개(맥락 부족), 1000 → 27개, 3000 → 8개(주제 섞임). 2-3 검색 실험 후 확정 |
+| 2026-10-22 | `COLLECTION_NAME` | `model_documents` | 역할(근거 문서)이 드러나게. 5단계 캐시 컬렉션(`answer_cache` 예정)과 구분. 대소문자 섞으면 다른 컬렉션이 되므로 소문자 |
+| 2026-10-22 | 청크 id | `{model_id}::{chunk_index}` | 다시 실행해도 같은 id → upsert가 덮어씀 (중복 없음 확인) |
+| 2026-10-22 | 임베딩 단위 | 문서마다 `embed_documents` | 한 번에 보내다 실패하면 전부 다시 해야 함. 실패한 문서만 건너뜀 |
 | 2026-10-21 | 상수 이름 | "무엇에 쓰는가" 기준 (`CHAT_*`, `EMBEDDING_*`) | `REASONING_TIMEOUT`은 모델의 동작 방식이라 모델을 바꾸면 어색해짐 |
 
 ## 메타데이터 탐색 메모 (1-5 참고용)
@@ -73,6 +77,7 @@
 - `card_data.tags`(작성자가 쓴 몇 개) ≠ API `tags`(허브가 자동으로 붙인 100여 개 포함). 요약/상세 관계가 아니다
 - chromadb 1.5.9 확인: 메타데이터에 리스트·None 넣기 가능. 컬렉션 이름은 3자 이상. 기본 임베딩 함수가 자동으로 붙음
 - 카드 본문 길이(2026-10-22): 최소 761자(clip-vit-large-patch14-336) ~ 최대 20,916자(whisper-large-v3). 짧은 카드로는 답하기 어려움 → 4단계 외부 검색의 필요성
+- 알려진 문제: 청크 수가 줄면 남는 옛 청크(예: 15~19번)는 upsert로 지워지지 않음 → 6단계 만료/재수집 때 문서 단위로 삭제 후 저장 필요
 - 0은 빈 값이 아니다: `downloads=0`을 `if not value`로 판단하면 덮어쓰게 됨
 - 원본 수정 시각(`lastModified`) ≠ 수집 시각. HF는 `sha`로, 웹·업로드는 본문 해시로 변경 감지
 
@@ -95,3 +100,7 @@
 - 전부 실패하면 데이터가 아니라 코드 문제다. `except Exception`으로 넓게 잡을 땐 에러 메시지까지 출력한다.
 - "아무 일도 안 일어남" = 반복할 대상이 비어 있는 경우가 많다. 개수부터 출력해 본다.
 - 상수 하나를 두 용도로 쓰다가 한쪽에 맞춰 고치면 다른 쪽이 깨진다.
+- Chroma는 거리(distance)를 돌려준다. cosine에서 `거리 = 1 - 유사도`, **작을수록 비슷**.
+- Chroma 컬렉션에는 기본 임베딩 함수가 붙어 있다. `embeddings=`를 직접 넘기지 않으면 에러 없이 다른 모델(384차원)로 저장된다.
+- 함수를 지나며 데이터 모양이 바뀐다: 문서 dict(`text`, `card_data`...) → 청크 dict(`id`, `text`, `metadata`). 키가 어디서 생겼는지 따라가 본다.
+- 에러는 맨 아래 줄부터 읽고, 위로 올라가며 **내 파일**의 줄을 찾는다.
