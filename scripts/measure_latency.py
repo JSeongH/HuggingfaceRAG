@@ -2,6 +2,8 @@ import time
 from openai import OpenAI
 from huggingfacerag import config
 
+
+# LangChain을 거치지 않은 API 순수 응답 시간을 재기 위한 목적으로 OpenAI 직접 호출
 client = OpenAI(api_key=config.LLM_API_KEY, base_url=config.LLM_BASE_URL)
 
 prompts = {

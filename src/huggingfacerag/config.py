@@ -26,8 +26,6 @@ EMBEDDING_MODEL = "text-embedding-3-small"
 # 긴 답변의 경우 최대 32.2초 + 여유시간해서 1분
 CHAT_TIMEOUT = 60
 
-# Huggingface Model URL
-HF_MODEL_URL = "https://huggingface.co/models"
 
 
 
