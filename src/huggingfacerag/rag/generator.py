@@ -1,11 +1,13 @@
 import re
 
+from huggingfacerag import config
 from huggingfacerag.ingest.collector import collect_models, indexed_model_ids
 from huggingfacerag.llm import get_chat_model
 from huggingfacerag.rag import cache
 from huggingfacerag.rag.verify import remove_sentences, verify
 from huggingfacerag.search.external import extract_model_keywords, matches_model, search_hub_models, starts_with_model
 from huggingfacerag.search.retriever import retrieve
+from huggingfacerag.store.vectordb import get_collection
 
 
 
@@ -74,10 +76,27 @@ def refuse(collected: dict | None) -> dict:
     return {"answer": NO_EVIDENCE_ANSWER, "sources": [], "collected": collected, "cached": False, "removed": 0}
 
 
-def answer(question: str) -> dict:
-    keywords = extract_model_keywords(question)
-    model_ids = scope_model_ids(keywords)
-    missing = [keyword for keyword in keywords if not matched_model_ids(keyword)]
+def selected_summary(model_id: str) -> dict | None:
+    """ 화면에서 고른 모델의 요약 조각(card_data 메타데이터). 없으면 None """
+    got = get_collection().get(ids=[f"{model_id}::summary"], include=["documents", "metadatas"])
+    if not got["ids"]:
+        return None
+    # distance는 검색 결과가 아니라서 없음. 거리 필터(retrieve) 뒤에 넣으므로 쓰이지 않는다
+    return {"text": got["documents"][0], "metadata": got["metadatas"][0], "distance": None}
+
+
+def answer(question: str, model_id: str | None = None) -> dict:
+    """ model_id가 있으면(화면에서 모델을 고른 경우) 질문에 모델 이름이 없어도 그 모델 범위에서 답한다 """
+    summary = None
+    if model_id:
+        summary = selected_summary(model_id)
+        if summary is None:
+            return refuse(None)   # 선택한 모델의 메타데이터 없이는 답하지 않음. 캐시 조회보다 먼저 확인
+        keywords, model_ids, missing = [], [model_id], []
+    else:
+        keywords = extract_model_keywords(question)
+        model_ids = scope_model_ids(keywords)
+        missing = [keyword for keyword in keywords if not matched_model_ids(keyword)]
     collected = None      # 외부 수집을 했다면 그 결과 (UI·실험에서 확인용)
 
     # 1. 답변 캐시: 질문한 모델 집합이 같고 질문이 충분히 비슷하면 LLM 없이 바로 답한다 (5단계)
@@ -96,6 +115,11 @@ def answer(question: str) -> dict:
 
     # 3. 근거 검색 → 답변 생성 → 인용 확인
     hits = retrieve(question, model_ids=model_ids)
+    if summary:
+        # 선택한 모델의 요약을 근거 맨 앞에 항상 넣는다. 검색 결과의 같은 요약은 빼서 중복 없이 TOP_K개
+        rest = [h for h in hits
+                if h["metadata"].get("chunk_type") != "summary" or h["metadata"]["model_id"] != model_id]
+        hits = [summary] + rest[: config.TOP_K - 1]
     if not hits:
         return refuse(collected)
 

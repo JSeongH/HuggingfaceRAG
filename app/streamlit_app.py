@@ -15,6 +15,14 @@ EXAMPLE_QUESTIONS = [
     "Llama 3의 라이선스는 뭐야?",
     "Qwen2.5-7B는 어떤 언어를 지원해?",
 ]
+# 모델을 골랐을 때의 예시 ({name} = 조직을 뺀 모델 이름)
+MODEL_EXAMPLES = [
+    "{name}의 라이선스는 뭐야?",
+    "{name}는 어떤 작업에 쓰는 모델이야?",
+    "{name}는 어떤 언어를 지원해?",
+]
+# 모델을 고르지 않은 대화(질문에서 모델 이름을 찾는 모드)의 대화 키
+ALL_MODELS_KEY = "__all__"
 
 st.set_page_config(page_title="오픈소스 AI 모델 검색기", page_icon="🤗", layout="centered")
 
@@ -33,8 +41,18 @@ def submit_example(question: str) -> None:
     st.session_state.pending_question = question
 
 
+def chat_key() -> str:
+    """ 지금 보고 있는 대화의 키. 모델별로 대화 기록을 따로 둔다 """
+    return st.session_state.get("selected_model") or ALL_MODELS_KEY
+
+
+def current_chat() -> list[dict]:
+    return st.session_state.chats.setdefault(chat_key(), [])
+
+
 def clear_chat() -> None:
-    st.session_state.messages = []
+    """ 지금 보고 있는 대화만 지운다. 다른 모델의 대화는 그대로 """
+    st.session_state.chats[chat_key()] = []
     st.session_state.pop("pending_question", None)
 
 
@@ -73,13 +91,15 @@ def render_message(message: dict) -> None:
         render_badges(message)
 
 
-def ask(question: str) -> None:
+def ask(question: str, model_id: str | None) -> None:
+    # 답을 저장할 대화는 질문을 처리하기 시작할 때 정한다
+    chat = st.session_state.chats.setdefault(model_id or ALL_MODELS_KEY, [])
     user_message = {"role": "user", "content": question}
     render_message(user_message)
     try:
         start = time.perf_counter()
         with st.spinner("문서를 찾는 중... (처음 보는 모델이면 외부에서 수집하느라 1분 정도 걸릴 수 있어요)"):
-            result = answer(question)
+            result = answer(question, model_id=model_id)
         elapsed = time.perf_counter() - start
     except Exception as e:
         st.error(f"답변 중 오류가 났습니다 ({type(e).__name__}). 잠시 후 다시 질문해 주세요.")
@@ -96,36 +116,58 @@ def ask(question: str) -> None:
     }
     render_message(bot_message)
     # 성공했을 때만 질문과 답을 함께 저장 → 답 없는 질문이 기록에 남지 않음
-    st.session_state.messages.append(user_message)
-    st.session_state.messages.append(bot_message)
+    chat.append(user_message)
+    chat.append(bot_message)
 
+
+st.session_state.setdefault("chats", {})   # {대화 키: [메시지…]}
+
+# ---------- 사이드바 위쪽: 질문할 모델 선택 (본문보다 먼저 그려야 고른 값이 이번 실행에 반영된다) ----------
+with st.sidebar:
+    try:
+        model_options = [None] + sorted(indexed_model_ids())
+    except Exception as e:
+        model_options = [None]   # 목록을 못 불러와도 "전체에서 찾기"로 채팅은 계속
+        st.caption(f"⚠️ 모델 목록을 불러오지 못했어요 ({type(e).__name__}).")
+    if st.session_state.get("selected_model") not in model_options:
+        st.session_state.selected_model = None
+    st.selectbox(
+        "질문할 모델",
+        model_options,
+        key="selected_model",
+        format_func=lambda m: "🔍 전체에서 찾기" if m is None else m,
+        help="모델을 고르면 질문에 모델 이름이 없어도 그 모델의 카드로 답하고, 대화 기록도 모델별로 따로 남습니다.",
+    )
+    selected = st.session_state.selected_model
+    if selected:
+        st.caption(f"[Hugging Face에서 보기]({config.HF_BASE_URL}{selected})")
 
 # ---------- 본문 ----------
 st.title("🤗 오픈소스 AI 모델 검색기")
 st.caption("Hugging Face 모델의 라이선스·지원 언어·용도·차이를 물어보세요. 답변마다 근거 문서를 함께 보여 드립니다.")
-
-if "messages" not in st.session_state:
-    st.session_state.messages = []
+st.markdown(f"**지금 대화:** `{selected}`" if selected else "**지금 대화:** 전체 (질문에서 모델 이름을 찾아 답해요)")
 
 # 직접 입력과 예시 버튼을 한 경로로: 예시는 pop으로 한 번만 쓰여 rerun·오류 뒤 다시 보내지 않는다
 # 예시를 먼저 꺼내 둔다 → 직접 입력이 함께 들어와도 예시가 남아 다음에 다시 보내지지 않음. 직접 입력이 우선
 pending = st.session_state.pop("pending_question", None)
 question = st.chat_input("Hugging Face 모델에 대해 물어보세요.") or pending
 
-if not st.session_state.messages and not question:
+if not current_chat() and not question:
     st.markdown("##### 이런 걸 물어볼 수 있어요")
+    examples = ([q.format(name=selected.split("/")[-1]) for q in MODEL_EXAMPLES] if selected else EXAMPLE_QUESTIONS)
     cols = st.columns(2)
-    for i, example in enumerate(EXAMPLE_QUESTIONS):
+    for i, example in enumerate(examples):
         cols[i % 2].button(example, key=f"example_{i}", on_click=submit_example, args=(example,), use_container_width=True)
 
-for message in st.session_state.messages:
+for message in current_chat():
     render_message(message)
 
 if question:
-    ask(question)
+    ask(question, selected)
 
 # ---------- 사이드바 (답변 처리 뒤에 그려 방금 저장한 것까지 반영) ----------
 with st.sidebar:
+    st.divider()
     st.header("🤗 이 챗봇은")
     st.markdown(
         "Hugging Face **모델 카드**를 근거로 답합니다.\n\n"

@@ -78,7 +78,8 @@ def save(question: str, model_ids: list[str] | None, result: dict) -> None:
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     get_cache_collection().upsert(
-        ids=[hashlib.sha256(question.encode("utf-8")).hexdigest()],
+        # 같은 질문이라도 모델 집합이 다르면 다른 캐시 (화면에서 고른 모델 A·B에 같은 "라이선스는?"을 물어도 덮어쓰지 않게)
+        ids=[hashlib.sha256(f"{metadata['model_key']}\n{question}".encode("utf-8")).hexdigest()],
         embeddings=[get_embeddings().embed_query(question)],
         documents=[question],
         metadatas=[metadata],
