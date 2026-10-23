@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 from huggingfacerag import config
 from huggingfacerag.llm import get_embeddings
+from huggingfacerag.schema import CacheMetadata
 from huggingfacerag.store.vectordb import get_cache_collection
 
 
@@ -67,19 +68,20 @@ def save(question: str, model_ids: list[str] | None, result: dict) -> None:
     """ 출처가 있는 답만 저장한다. 같은 질문은 id(해시)가 같아 덮어쓴다. """
     if not result["sources"]:
         return   # 거절은 저장하지 않음: 외부 수집 후 나중엔 답할 수 있게 될 수 있다
+    metadata: CacheMetadata = {
+        "model_key": model_key(model_ids),
+        # 실제로 인용한 모델. 전체 검색(model_key="") 캐시도 근거가 바뀌면 지울 수 있게 (6-2)
+        "source_models": "|".join(sorted({s["model_id"] for s in result["sources"]})),
+        "answer": result["answer"],
+        # Chroma 메타데이터에는 dict 목록을 넣을 수 없어 문자열로 저장
+        "sources": json.dumps(result["sources"], ensure_ascii=False),
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
     get_cache_collection().upsert(
         ids=[hashlib.sha256(question.encode("utf-8")).hexdigest()],
         embeddings=[get_embeddings().embed_query(question)],
         documents=[question],
-        metadatas=[{
-            "model_key": model_key(model_ids),
-            # 실제로 인용한 모델. 전체 검색(model_key="") 캐시도 근거가 바뀌면 지울 수 있게 (6-2)
-            "source_models": "|".join(sorted({s["model_id"] for s in result["sources"]})),
-            "answer": result["answer"],
-            # Chroma 메타데이터에는 dict 목록을 넣을 수 없어 문자열로 저장
-            "sources": json.dumps(result["sources"], ensure_ascii=False),
-            "created_at": datetime.now(timezone.utc).isoformat(),
-        }],
+        metadatas=[metadata],
     )
 
 

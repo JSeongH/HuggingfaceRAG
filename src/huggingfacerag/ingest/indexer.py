@@ -1,11 +1,13 @@
 from huggingfacerag.ingest.chunker import split_document
 from huggingfacerag.llm import get_embeddings
+from huggingfacerag.schema import ModelDocument, check_document
 from huggingfacerag.store.vectordb import get_collection
 
 
 
-def index_document(doc: dict) -> int:
+def index_document(doc: ModelDocument) -> int:
     """ 문서 1개를 청크로 나눠 임베딩한 뒤 저장. 저장한 청크 수를 return """
+    check_document(doc)   # 필드가 빠진 문서는 임베딩 전에 멈춘다 (요구사항 3)
     chunks = split_document(doc)
     if not chunks:
         return 0

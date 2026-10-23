@@ -1,5 +1,6 @@
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from huggingfacerag import config
+from huggingfacerag.schema import DOCUMENT_ONLY_FIELDS, ChunkMetadata, ModelDocument
 
 
 
@@ -14,28 +15,21 @@ SUMMARY_TEMPLATES = [
     ("tags", "Tags of {model}: {value}. {model}의 태그: {value}."),
 ]
 
-EXCLUDED_FIELDS = ("text", "card_data")
-
-def split_document(doc: dict) -> list[dict]:
+def split_document(doc: ModelDocument) -> list[dict]:
     splitter = RecursiveCharacterTextSplitter(
         chunk_size = config.CHUNK_SIZE,
         chunk_overlap = config.CHUNK_OVERLAP,
     )
 
-    base_metadata = {k: v for k, v in doc.items() if k not in EXCLUDED_FIELDS}
+    # 조각 메타데이터(ChunkMetadata) = 원본 필드 - 본문·YAML + chunk_index·chunk_type
+    base_metadata = {k: v for k, v in doc.items() if k not in DOCUMENT_ONLY_FIELDS}
 
     chunks = []
     for i, piece in enumerate(splitter.split_text(doc["text"])):
-        chunks.append({
-            "id": f"{doc["model_id"]}::{i}",
-            "text": piece,
-            "metadata": {**base_metadata, "chunk_index": i, "chunk_type": "body"},
-        })
-    chunks.append({
-        "id": f"{doc["model_id"]}::summary",
-        "text": build_summary_text(doc),
-        "metadata": {**base_metadata, "chunk_index": -1, "chunk_type": "summary"},
-    })
+        body_meta: ChunkMetadata = {**base_metadata, "chunk_index": i, "chunk_type": "body"}
+        chunks.append({"id": f"{doc["model_id"]}::{i}", "text": piece, "metadata": body_meta})
+    summary_meta: ChunkMetadata = {**base_metadata, "chunk_index": -1, "chunk_type": "summary"}
+    chunks.append({"id": f"{doc["model_id"]}::summary", "text": build_summary_text(doc), "metadata": summary_meta})
     return chunks
 
 

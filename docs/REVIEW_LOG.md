@@ -68,3 +68,45 @@ AGENTS.md "협업 모드" 절차의 기록. 단계마다 회차별로 남긴다.
   3. 실험의 HF URL·임베딩 차원 3072 하드코딩 → `config.HF_BASE_URL`·실제 임베딩 길이 사용
 - 커밋: 이 기록과 같은 커밋 (`feat: HF sha로 바뀐 모델만 다시 받고…`). 규칙 변경(AGENTS.md 협업 모드)은 바로 앞 docs 커밋
 - 사용자에게 넘긴 사항: **전체 재수집**(sha 기록 없는 기존 모델 약 110개, 모델당 약 3초) 실행 여부
+
+---
+
+## 6-4. 요구사항 3 메타데이터 정의 (`schema.py`)
+
+- 배경: 필드가 loaders·chunker·cache에 흩어져 있고 `schema.py`는 1단계부터 0바이트. 요구사항 3을 "정의 + 코드가 실제로 사용 + 데이터와 일치 확인"으로 채운다
+- 사용자 결정: 순서 ① 메타데이터 정의 → ② 전체 재수집(실행 확인) → ③ Streamlit 꾸미기 (2026-10-23)
+- 현재 데이터(Claude 확인): raw 96개·조각 1,734개 모두 필수 필드 있음, sha 기록 0개(재수집 전), 캐시 0개
+
+### 회차 1 — 초안 검토 · 판정: APPROVE (Codex)
+- 필수 필드·용도·저장 위치가 정의되어 요구사항 3 충족, 출처·캐시 무효화 필드도 실제 코드와 일치, 동작하지 않는 설정 없음
+- 권고(하) 3개 → **모두 반영함**
+  1. `missing_fields()`는 키 존재만 검사 → docstring과 확인 스크립트에 검사 범위 명시
+  2. raw는 Hub API 전체 응답이 아님, 1-5의 API 필드 보관·대체 규칙은 미구현 → `schema.py` 모듈 설명에 명시
+  3. sha 기록률은 최신성 보장이 아님 → `check_metadata.py`가 raw ↔ 조각 sha 일치까지 확인
+- 구현 후 승인 조건: 필드 누락 차단 실험 + 기존 흐름 회귀
+
+### 구현 + 실험 (Claude)
+- 반영: `schema.py`(ModelDocument·ChunkMetadata·CacheMetadata, `DOCUMENT_ONLY_FIELDS`, `missing_fields`, `check_document`), chunker(`DOCUMENT_ONLY_FIELDS` 사용, `EXCLUDED_FIELDS` 삭제), indexer(저장 직전 `check_document`), loaders·cache(타입 표기), `scripts/check_metadata.py`(새, 읽기 전용)
+- `check_metadata.py` 실제 데이터: 원본 96 · 조각 1,734(모델 96) · 캐시 0 → **문제 0개**, sha 일치 0/96 (재수집 전, 예상대로)
+- 필드 누락 차단(임시 DB): `source_url` 뺀 문서 → ValueError, **임베딩 호출 0회** ✅ / 정상 문서 10조각 저장, 메타데이터에 text·card_data 없음 ✅
+- 회귀: `answer()` whisper 질문 → 99개 언어 [1], 반환 키 그대로 ✅
+
+### 회차 2 — diff + 실험 검토 · 판정: REQUEST_CHANGES (Codex)
+| 심각도 | 지적 | 반영 |
+|---|---|---|
+| 중 | `check_metadata.py`가 `get_collection()`(get_or_create)을 써서 DB·컬렉션이 없으면 만든다 → 읽기 전용 아님 | `PersistentClient` + `list_collections()`로 **있는 컬렉션만** 열기. DB 폴더·근거 컬렉션이 없으면 exit 1, 캐시 컬렉션이 없으면 0개로 보고(만들지 않음). 없는 경로로 실행 → exit 1, 폴더 생성 안 됨 확인 |
+| 하 | chunker의 `ChunkMetadata` 타입 표기가 주석뿐 | 본문·요약 조각 메타데이터를 `ChunkMetadata`로 타입 표기 |
+| 하 | REVIEW_LOG의 캐시 0개 ↔ 실험 결과 1개 불일치 | 측정 시점 구분: 0개는 구현 직후, 1개는 `answer()` 회귀 실험이 캐시 1건을 저장한 뒤 |
+- 회귀 근거 추가: `scripts/refresh_experiment.py` 10/10 PASS(refresh·index 경로), 필드 누락 차단 2/2 PASS
+- 참고(Claude 발견): 벡터 DB에 이 프로젝트 코드가 만들지 않은 컬렉션 `HF_AI_Model`이 있음 → 건드리지 않음, 사용자에게 보고
+
+### 회차 3 — 수정분 검토 · 판정: REQUEST_CHANGES (Codex)
+- 해결 확인: 컬렉션은 `get_collection`으로만 열어 생성 안 함, `ChunkMetadata` 실제 타입 표기, 캐시 측정 시점 구분
+- [중] 폴더 존재만 확인 → **이미 있는 빈 폴더**에서는 `PersistentClient`가 DB를 만들 수 있음. `created? False`는 폴더가 없는 경우만 검증
+- 반영: DB 파일(`chroma.sqlite3`) 존재까지 확인, 없으면 exit 1
+- 실험: 없는 폴더·빈 폴더 모두 exit 1, 폴더 내용 전후 동일(빈 폴더 `[]` → `[]`)
+  - Claude 실수 기록: 첫 빈 폴더 실험은 Git Bash `/tmp` 경로가 Python에 `\tmp\...`로 전달돼 실제로는 "없는 폴더"를 시험했음 → Python `tempfile`로 폴더를 만들어 다시 실험
+
+### 회차 4 — 수정분 검토 · 판정: APPROVE (Codex)
+- `PersistentClient` 생성 전에 `chroma.sqlite3` 존재 확인 → [중] 해결. 없는 폴더·빈 폴더 모두 exit 1, 전후 폴더 내용 동일 확인. 새 문제 없음
+- 커밋: 이 기록과 같은 커밋 (`feat: 요구사항 3 메타데이터 정의…`)

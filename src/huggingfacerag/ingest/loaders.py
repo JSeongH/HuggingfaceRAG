@@ -1,5 +1,6 @@
 from huggingface_hub import HfApi, ModelCard, hf_hub_download
 from huggingfacerag import config
+from huggingfacerag.schema import ModelDocument
 from datetime import datetime, timezone
 from pathlib import Path
 import json
@@ -13,7 +14,7 @@ def list_model_ids() -> list[str]:
     return [m.id for m in api.list_models(author=config.HF_ORG)]
 
 
-def fetch_model_card(model_id: str, sha: str | None = None) -> dict:
+def fetch_model_card(model_id: str, sha: str | None = None) -> ModelDocument:
     """ sha(저장소 버전)에 고정해 카드를 읽는다. sha를 안 주면 현재 버전을 조회한다. """
     sha = sha or HfApi().model_info(model_id).sha
     # ModelCard.load()에는 버전 지정 인자가 없어, 확인한 sha로 README를 받아 읽는다 → 본문과 sha가 같은 버전 (6-2)
