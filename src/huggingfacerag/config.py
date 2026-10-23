@@ -2,6 +2,8 @@ import os
 from pathlib import Path
 from dotenv import load_dotenv
 
+from huggingfacerag.errors import MissingKeyError
+
 # 경로
 # config.py 파일을 옮기지 말것. 옮긴다면 parents[2] 수정할것.
 # config.py -> <root>/src/huggingfacerag/config.py -> parents[2] = <root>
@@ -18,7 +20,8 @@ load_dotenv(ROOT_DIR / ".env")
 LLM_API_KEY = os.getenv("LLM_API_KEY")
 LLM_BASE_URL = "https://api.openai.com/v1"
 if not LLM_API_KEY:
-    raise RuntimeError("LLM_API_KEY가 없습니다. .env 파일을 확인해주세요.")
+    # RuntimeError의 하위 클래스라 scripts/check_setup.py의 except RuntimeError도 그대로 잡는다
+    raise MissingKeyError("LLM_API_KEY가 없습니다. .env 파일을 확인해주세요.")
 
 # ---------- Model ----------
 # 기존 gpt-5-nano는 추론 모델이며 temperature을 지원하지 않아 적합하지 않다고 판단

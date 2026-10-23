@@ -2,10 +2,24 @@ import time
 
 import streamlit as st
 
-from huggingfacerag import config
-from huggingfacerag.ingest.collector import indexed_model_ids
-from huggingfacerag.rag.generator import answer
-from huggingfacerag.store.vectordb import get_cache_collection, get_collection
+from huggingfacerag.errors import MissingKeyError
+
+st.set_page_config(page_title="오픈소스 AI 모델 검색기", page_icon="🤗", layout="centered")   # 첫 명령, 여기 한 곳에서만
+
+try:
+    from huggingfacerag import config
+    from huggingfacerag.ingest.collector import indexed_model_ids
+    from huggingfacerag.rag.generator import answer
+    from huggingfacerag.store.vectordb import get_cache_collection, get_collection
+except MissingKeyError:
+    # config.py가 LLM_API_KEY가 없으면 멈춘다(fail-fast). 트레이스백 대신 할 일만 안내한다
+    st.error("⚙️ LLM_API_KEY가 설정되지 않았습니다.")
+    st.markdown("프로젝트 루트의 `.env`에 `LLM_API_KEY=...`를 넣고 앱을 다시 실행하세요. (`.env.example` 참고)")
+    st.stop()
+except Exception:
+    # 그 밖의 초기화 실패는 내용(내부 경로·메시지)을 화면에 보이지 않는다
+    st.error("⚙️ 앱을 초기화하지 못했습니다. 터미널에서 `uv run python scripts/check_setup.py`로 설정을 확인하세요.")
+    st.stop()
 
 
 # 처음 화면의 예시 질문 (화면 문구라 config가 아니라 여기에 둔다 — 프롬프트를 generator.py에 둔 것과 같은 이유)
@@ -23,8 +37,6 @@ MODEL_EXAMPLES = [
 ]
 # 모델을 고르지 않은 대화(질문에서 모델 이름을 찾는 모드)의 대화 키
 ALL_MODELS_KEY = "__all__"
-
-st.set_page_config(page_title="오픈소스 AI 모델 검색기", page_icon="🤗", layout="centered")
 
 
 def knowledge_stats() -> dict:
@@ -91,6 +103,23 @@ def render_message(message: dict) -> None:
             # 거절: 근거가 없으면 답하지 않는다 (요구사항 2)
             st.caption("💡 모델 이름을 정확히 넣어 다시 물어보세요. 처음 보는 모델이면 Hugging Face에서 찾아 저장합니다.")
         render_badges(message)
+        collected = message.get("collected")
+        if collected and collected["added"]:
+            # 새로 수집한 모델 전체 목록 (검색어 하나당 최대 EXTERNAL_SEARCH_LIMIT + EXTERNAL_FAMILY_LIMIT개)
+            with st.expander(f"🔎 새로 수집한 모델 {len(collected['added'])}개"):
+                st.markdown("\n".join(f"- [{m}]({config.HF_BASE_URL}{m})" for m in collected["added"]))
+
+
+def status_label(result: dict) -> str:
+    """ 처리가 끝난 뒤 진행 상태 상자에 남길 문구 """
+    collected = result.get("collected")
+    if collected and collected["added"]:
+        return f"🔎 Hugging Face에서 모델 {len(collected['added'])}개를 새로 수집·저장하고 답했어요"
+    if result.get("cached"):
+        return "⚡ 비슷한 이전 질문의 답변을 가져왔어요"
+    if not result.get("sources"):
+        return "근거 문서를 찾지 못했어요"
+    return "답변 완료"
 
 
 def ask(question: str, model_id: str | None) -> None:
@@ -98,13 +127,22 @@ def ask(question: str, model_id: str | None) -> None:
     chat = st.session_state.chats.setdefault(model_id or ALL_MODELS_KEY, [])
     user_message = {"role": "user", "content": question}
     render_message(user_message)
-    try:
-        start = time.perf_counter()
-        with st.spinner("문서를 찾는 중... (처음 보는 모델이면 외부에서 수집하느라 1분 정도 걸릴 수 있어요)"):
+    # 진행 상태: 처리 중에는 안내, 끝나면 결과에 맞는 문구로 바꾼다
+    result, failure = None, None
+    with st.status("답변을 준비하는 중… (처음 보는 모델이면 Hugging Face에서 수집하느라 1분 정도 걸릴 수 있어요)",
+                   expanded=False) as status:
+        try:
+            start = time.perf_counter()
             result = answer(question, model_id=model_id)
-        elapsed = time.perf_counter() - start
-    except Exception as e:
-        st.error(f"답변 중 오류가 났습니다 ({type(e).__name__}). 잠시 후 다시 질문해 주세요.")
+            elapsed = time.perf_counter() - start
+            status.update(label=status_label(result), state="complete")
+        except Exception as e:
+            # 예외를 블록 밖으로 던지지 않아야 오류 상태가 최종으로 남는다
+            failure = e
+            status.update(label="답변 중 오류가 났습니다", state="error")
+    if failure is not None:
+        # 예외 종류·내용은 화면에 보이지 않는다
+        st.error("답변 중 오류가 났습니다. 잠시 후 다시 질문해 주세요.")
         return   # st.stop() 대신: 아래 사이드바는 계속 그린다. 실패한 질문은 기록에 남기지 않음
 
     bot_message = {
@@ -128,9 +166,9 @@ st.session_state.setdefault("chats", {})   # {대화 키: [메시지…]}
 with st.sidebar:
     try:
         model_options = [None] + sorted(indexed_model_ids())
-    except Exception as e:
+    except Exception:
         model_options = [None]   # 목록을 못 불러와도 "전체에서 찾기"로 채팅은 계속
-        st.caption(f"⚠️ 모델 목록을 불러오지 못했어요 ({type(e).__name__}).")
+        st.caption("⚠️ 모델 목록을 불러오지 못했어요.")
     if st.session_state.get("selected_model") not in model_options:
         st.session_state.selected_model = None
     st.selectbox(
@@ -148,6 +186,16 @@ with st.sidebar:
 st.title("🤗 오픈소스 AI 모델 검색기")
 st.caption("Hugging Face 모델의 라이선스·지원 언어·용도·차이를 물어보세요. 답변마다 근거 문서를 함께 보여 드립니다.")
 st.markdown(f"**지금 대화:** `{selected}`" if selected else "**지금 대화:** 전체 (질문에서 모델 이름을 찾아 답해요)")
+
+# 색인 0건 안내. 모델 이름이 있는 질문은 외부 수집으로 답할 수 있어 채팅은 막지 않는다
+try:
+    index_empty = get_collection().count() == 0
+except Exception:
+    index_empty = False   # 조회 실패는 사이드바 지식 현황에서 안내한다
+if index_empty:
+    st.warning("저장된 근거 문서가 없습니다. 아래 명령으로 먼저 수집·색인하세요. "
+               "(모델 이름을 넣어 질문하면 Hugging Face에서 찾아 저장할 수도 있어요)")
+    st.code("uv run python scripts/collect.py\nuv run python scripts/index_raw.py", language="bash")
 
 # 직접 입력과 예시 버튼을 한 경로로: 예시는 pop으로 한 번만 쓰여 rerun·오류 뒤 다시 보내지 않는다
 # 예시를 먼저 꺼내 둔다 → 직접 입력이 함께 들어와도 예시가 남아 다음에 다시 보내지지 않음. 직접 입력이 우선
@@ -186,8 +234,8 @@ with st.sidebar:
         col1.metric("모델", stats["models"])
         col2.metric("캐시", stats["cache"])
         st.metric("근거 조각", f"{stats['chunks']:,}")
-    except Exception as e:
-        st.caption(f"⚠️ 지식 현황을 불러오지 못했어요 ({type(e).__name__}). 질문은 계속할 수 있어요.")
+    except Exception:
+        st.caption("⚠️ 지식 현황을 불러오지 못했어요. 질문은 계속할 수 있어요.")
     st.caption(f"답변 {config.CHAT_MODEL} · 임베딩 {config.EMBEDDING_MODEL}")
     st.divider()
     st.button("🗑 대화 지우기", on_click=clear_chat, use_container_width=True)

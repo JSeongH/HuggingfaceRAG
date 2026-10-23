@@ -228,3 +228,33 @@ AGENTS.md "협업 모드" 절차의 기록. 단계마다 회차별로 남긴다.
 - 판정 근거, 모델 라이선스 표기/문서 이용 조건 구분, 37 + 59 구분 모두 해결. 새 중대 문제 없음
 - 권고(하) → **후속 작업으로 남김**: 똑같은 96개 재현을 위한 모델 id 목록·수집 질문·기준 시점 기록
 - 커밋: 이 기록과 같은 커밋 (`docs: README 정리…`)
+
+---
+
+## 12. 진행 상태·비정상 상황 안내
+
+- 사용자: "계속 진행하고 필요한 게 있으면 요구해" → 남은 보완을 작은 것부터(진행 상태 안내 → 비교표 → 조건 탐색 → 후보 선별 → 컬렉션 분리)
+- 현재(Claude 확인): `LLM_API_KEY=""`로 앱 실행 → config의 fail-fast RuntimeError가 import 단계에서 터져 트레이스백 화면
+
+### 회차 1 — 초안 검토 · 판정: REQUEST_CHANGES (Codex)
+| 심각도 | 지적 | 반영 (v2) |
+|---|---|---|
+| 상 | import 전체의 RuntimeError를 잡아 `{e}` 출력 → 다른 모듈 내부 오류도 노출 | 키 누락 전용 `MissingKeyError`(새 `errors.py`) → 고정 안내, 그 밖의 초기화 실패는 내용 없는 일반 안내 |
+| 중 | 키 누락 시험은 별도 프로세스에서 최초 import 전에 `LLM_API_KEY=""` (캐시된 config로는 시험 안 됨) | subprocess + env, load_dotenv override=False 유지 |
+| 중 | 수집 모델 표시 상한 10은 근거 없는 새 설정값 | 상한 없이 전체 목록(접힌 상자) |
+| 하 | set_page_config 한 곳 / st.status 최종 상태 검증 | import 전 한 번 호출 / 성공·캐시·거절·실패 4경로 확인 |
+- 확인(Codex): config fail-fast 유지 + UI 경계 안내, 색인 0건에도 외부 수집용 채팅 허용은 적절
+
+### 회차 2 — 초안 v2 검토 · 판정: APPROVE (Codex)
+- 상·중 2개·하 해결 확인. 권고(하): "최대 23개"는 검색어 하나당 상한임을 명확히 → 주석에 반영
+
+### 구현 + 확인 (Claude)
+- 반영: `errors.py`(새, `MissingKeyError`), config(키 누락 시 MissingKeyError), app(set_page_config를 import 전 한 곳에, import 실패를 키 누락/그 밖으로 나눠 고정 안내 후 st.stop, `st.status` 진행 상태와 결과별 최종 문구, 새로 수집한 모델 전체 목록 접힌 상자, 색인 0건 경고·준비 명령), ui_check(17·17b·18·19·20)
+- `st.status` 확인 방법: AppTest가 `at.status`로 label·state를 노출하는 것을 먼저 확인한 뒤 검증 작성
+- 결과: ui_check **17/17**(키 누락·초기화 실패는 별도 프로세스, import 전 환경), check_setup은 키 있음 ✅ / `LLM_API_KEY=""` ❌ 설정 오류(MissingKeyError가 RuntimeError 하위라 기존 except 유지), check_metadata 문제 0
+
+### 회차 3 — diff + 결과 검토 · 판정: APPROVE (Codex)
+- 승인 초안과 코드 일치, 오류 처리 경로에서 예외 메시지·키 값 직접 출력 없음, 별도 프로세스 시험 유효
+- 권고(하) → **커밋 전 반영함**: 남아 있던 예외 클래스 이름 표시 3곳(답변 오류·모델 목록·지식 현황)을 고정 문구로 통일 / ui_check 실패 시 종료 코드 1. (키 마스킹: 테스트는 키 값을 출력하지 않고 포함 여부만 검사)
+- 반영 중 실수(Claude): ui_check.py가 CRLF 줄바꿈이라 Python 문자열 치환이 맞지 않아 실패 → Edit 도구로 반영. 재실행 17/17, 종료 코드 0
+- 커밋: 이 기록과 같은 커밋 (`feat: 진행 상태와 키 누락·색인 0건 안내…`)

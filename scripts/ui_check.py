@@ -2,6 +2,10 @@
 Streamlit 화면 동작 확인 (streamlit.testing.v1.AppTest). answer()와 통계는 가짜로 바꿔 빠르게 돈다.
   uv run python scripts/ui_check.py
 """
+import os
+import subprocess
+import sys
+
 from streamlit.testing.v1 import AppTest
 
 from huggingfacerag import config
@@ -137,5 +141,75 @@ at.chat_input[0].set_value("유형 표시 질문").run()
 shown = [m.value for m in at.markdown if "모델 메타데이터·모델 카드" in m.value]
 check("16 출처 유형 표시", len(shown) == 1, f"{shown[:1]}")
 
+# 17·17b. 키 누락·그 밖의 초기화 실패 → 고정 안내, 트레이스백·내부 내용 없음
+#   별도 프로세스: config를 처음 import하기 전에 환경을 바꿔야 시험이 된다(이 프로세스는 이미 config를 읽음)
+CHILD = """
+import sys
+from streamlit.testing.v1 import AppTest
+if sys.argv[1] == "init_fail":
+    sys.modules["huggingfacerag.rag.generator"] = None   # import를 실패시킨다 (ImportError)
+at = AppTest.from_file(sys.argv[2], default_timeout=60)
+at.run()
+print("EXC", len(at.exception))
+print("ERR", "|".join(e.value for e in at.error))
+print("CHAT", len(at.chat_input))
+"""
+for case, expect in [("no_key", "LLM_API_KEY가 설정되지 않았습니다"), ("init_fail", "앱을 초기화하지 못했습니다")]:
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    if case == "no_key":
+        env["LLM_API_KEY"] = ""   # load_dotenv는 이미 있는 환경변수(빈 값 포함)를 덮어쓰지 않는다
+    out = subprocess.run([sys.executable, "-c", CHILD, case, APP], env=env, capture_output=True, text=True, encoding="utf-8").stdout
+    lines = dict(line.split(" ", 1) for line in out.splitlines() if line[:3] in ("EXC", "ERR", "CHA"))
+    errors = lines.get("ERR", "")
+    leaked = any(word in errors for word in ("Traceback", "ImportError", "RuntimeError", "File \"", config.LLM_API_KEY))
+    name = "17 키 누락" if case == "no_key" else "17b 그 밖의 초기화 실패"
+    check(f"{name} → 고정 안내·예외 없음·내부 내용 없음",
+          lines.get("EXC") == "0" and expect in errors and not leaked and lines.get("CHAT") == "0", f"{errors!r}")
+
+# 18. 근거 조각 0건 → 경고 + 준비 명령, 채팅은 계속
+import huggingfacerag.store.vectordb as vectordb
+real_get_collection = vectordb.get_collection
+class EmptyCollection:
+    def count(self):
+        return 0
+vectordb.get_collection = lambda: EmptyCollection()
+generator.answer = fake_answer
+at = new_app()
+warned = any("저장된 근거 문서가 없습니다" in w.value for w in at.warning)
+has_cmd = any("index_raw.py" in c.value for c in at.code)
+check("18 색인 0건 → 경고·준비 명령·채팅 입력창", warned and has_cmd and len(at.chat_input) == 1)
+vectordb.get_collection = real_get_collection
+
+# 19. 외부 수집 답 → 수집 모델 목록(접힌 상자), 다시 그려도 유지
+at = new_app()
+at.chat_input[0].set_value("수집이 일어나는 질문").run()
+first = [e.label for e in at.expander if "새로 수집한 모델" in e.label]
+at.run()
+again = [e.label for e in at.expander if "새로 수집한 모델" in e.label]
+check("19 수집 모델 목록 표시·다시 그려도 유지", first == ["🔎 새로 수집한 모델 1개"] and again == first, f"{first} / {again}")
+
+# 20. 진행 상태 최종 문구·상태: 수집 / 캐시 / 거절 / 실패
+def run_with(fake):
+    generator.answer = fake
+    at = new_app()
+    at.chat_input[0].set_value("상태 확인 질문").run()
+    return [(s.label, s.state) for s in at.status]
+cached_answer = lambda q, model_id=None: {**fake_answer(q, model_id), "collected": None, "cached": True}
+refused_answer = lambda q, model_id=None: {"answer": "근거 없음", "sources": [], "collected": None, "cached": False, "removed": 0}
+states = {
+    "수집": run_with(fake_answer),
+    "캐시": run_with(cached_answer),
+    "거절": run_with(refused_answer),
+    "실패": run_with(failing_answer),
+}
+expected = {
+    "수집": [("🔎 Hugging Face에서 모델 1개를 새로 수집·저장하고 답했어요", "complete")],
+    "캐시": [("⚡ 비슷한 이전 질문의 답변을 가져왔어요", "complete")],
+    "거절": [("근거 문서를 찾지 못했어요", "complete")],
+    "실패": [("답변 중 오류가 났습니다", "error")],
+}
+check("20 진행 상태 4경로", states == expected, f"{states}")
+
 generator.answer, collector.indexed_model_ids = real_answer, real_ids
 print(f"\n결과: {sum(results)}/{len(results)} PASS")
+sys.exit(0 if all(results) else 1)   # 하나라도 실패하면 종료 코드 1
