@@ -3,6 +3,7 @@ import re
 from huggingfacerag.ingest.collector import collect_models, indexed_model_ids
 from huggingfacerag.llm import get_chat_model
 from huggingfacerag.rag import cache
+from huggingfacerag.rag.verify import remove_sentences, verify
 from huggingfacerag.search.external import extract_model_keywords, matches_model, search_hub_models, starts_with_model
 from huggingfacerag.search.retriever import retrieve
 
@@ -17,6 +18,7 @@ SYSTEM_PROMPT = """
 2. 문장마다 근거 문서 번호를 붙여줘. 근거가 여러 개면 [1][2]처럼 번호마다 대괄호를 따로 써줘.
 3. 질문의 일부가 문서에 없으면, 그 부분은 "제공된 문서에 없습니다."라고 답해줘. 문서에 없다는 문장에는 번호를 붙이지 마.
 4. 한국어로 답변해줘.
+5. 숫자와 단위는 문서에 적힌 그대로 써줘. (예: 117B를 1170억으로 바꾸지 마)
 """
 
 NO_EVIDENCE_ANSWER = "내부 문서에서 근거를 찾지 못해 답변할 수 없습니다."
@@ -68,7 +70,7 @@ def scope_model_ids(keywords: list[str]) -> list[str] | None:
 
 
 def refuse(collected: dict | None) -> dict:
-    return {"answer": NO_EVIDENCE_ANSWER, "sources": [], "collected": collected, "cached": False}
+    return {"answer": NO_EVIDENCE_ANSWER, "sources": [], "collected": collected, "cached": False, "removed": 0}
 
 
 def answer(question: str) -> dict:
@@ -102,11 +104,15 @@ def answer(question: str) -> dict:
         ("human", user_prompt),
     ])
 
+    # 4. 근거 검증(6단계): 근거를 확인하지 못한 문장은 빼고 보여 준다. 남은 인용이 없으면 거절
     text = response.content
+    issues = verify(text, hits)
+    if issues:
+        text = remove_sentences(text, issues)
     sources = cited_sources(text, hits)
     if not sources:
         return refuse(collected)
 
-    result = {"answer": text, "sources": sources, "collected": collected, "cached": False}
+    result = {"answer": text, "sources": sources, "collected": collected, "cached": False, "removed": len(issues)}
     cache.save(question, model_ids, result)
     return result

@@ -39,6 +39,7 @@ def lookup(question: str, model_ids: list[str] | None) -> dict | None:
         "collected": None,
         "cached": True,
         "cache_distance": distance,
+        "removed": 0,   # 저장할 때 이미 검증을 통과한 답만 들어 있다
     }
 
 
