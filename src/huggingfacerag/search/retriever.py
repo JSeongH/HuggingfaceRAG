@@ -1,3 +1,5 @@
+import re
+
 from huggingfacerag.llm import get_embeddings
 from huggingfacerag.store.vectordb import get_collection
 from huggingfacerag import config
@@ -24,7 +26,30 @@ def search(query: str, k: int, model_ids: list[str] | None = None) -> list[dict]
     return hits
 
 
+def content_key(hit: dict) -> str:
+    """ 모델 이름을 뺀 본문. 양자화판처럼 이름만 다르고 내용이 같은 조각을 같은 것으로 본다. """
+    model_id = hit["metadata"]["model_id"]
+    text = hit["text"].replace(model_id, "").replace(model_id.split("/")[-1], "")
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def drop_duplicates(hits: list[dict]) -> list[dict]:
+    """ 거리 순서를 지키면서 본문이 같은 조각은 처음 것(가장 가까운 것)만 남긴다. """
+    seen = set()
+    unique = []
+    for hit in hits:
+        key = content_key(hit)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(hit)
+    return unique
+
+
 def retrieve(query: str, model_ids: list[str] | None = None) -> list[dict]:
     """ 근거로 쓸 만큼 가까운 청크만 돌려준다. 빈 리스트면 내부 문서에 근거가 없다는 뜻. """
-    hits = search(query, k=config.TOP_K, model_ids=model_ids)
-    return [h for h in hits if h["distance"] <= config.MAX_DISTANCE]
+    # 넉넉히 가져와 중복을 뺀 뒤 TOP_K개만 쓴다 (같은 내용이 자리를 다 차지하지 않게)
+    hits = drop_duplicates(search(query, k=config.RETRIEVE_CANDIDATES, model_ids=model_ids))[:config.TOP_K]
+    # 범위를 좁힌 검색은 이름 필터가 다른 모델을 막으므로 기준값이 다르다 (config 주석 참고)
+    max_distance = config.SCOPED_MAX_DISTANCE if model_ids else config.MAX_DISTANCE
+    return [h for h in hits if h["distance"] <= max_distance]
