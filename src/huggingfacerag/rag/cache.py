@@ -54,9 +54,14 @@ def lookup(question: str, model_ids: list[str] | None) -> dict | None:
     if is_expired(meta):
         collection.delete(ids=result["ids"][0])   # 오래된 답은 지우고 새로 답한다 (6-2)
         return None
+    sources = json.loads(meta["sources"])
+    if any("kinds" not in s for s in sources):
+        # 출처 유형이 없던 옛 형식 → 놓침으로 보고 새로 답한다.
+        # 똑같은 질문이면 save()가 같은 id(model_key + 질문)로 덮어써 새 형식이 된다(삭제하지 않음)
+        return None
     return {
         "answer": meta["answer"],
-        "sources": json.loads(meta["sources"]),
+        "sources": sources,
         "collected": None,
         "cached": True,
         "cache_distance": distance,

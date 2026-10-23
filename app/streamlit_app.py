@@ -73,7 +73,9 @@ def render_sources(sources: list[dict]) -> None:
     with st.expander(f"📚 출처 {len(sources)}개", expanded=True):
         for source in sources:
             nos = "".join(f"[{n}]" for n in source["nos"])
-            st.markdown(f"**{nos}** [{source['title']}]({source['url']})")
+            # 출처 유형: 모델 메타데이터(card_data 요약) / 모델 카드(본문)
+            kinds = " · " + "·".join(source["kinds"]) if source.get("kinds") else ""
+            st.markdown(f"**{nos}** [{source['title']}]({source['url']}){kinds}")
 
 
 def render_message(message: dict) -> None:

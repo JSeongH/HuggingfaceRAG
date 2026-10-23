@@ -20,7 +20,8 @@ def fake_answer(question: str, model_id: str | None = None) -> dict:
     calls.append((question, model_id))
     return {"answer": f"{question}에 대한 답입니다[1].", "cached": False, "removed": 1,
             "collected": {"added": ["x/y"], "skipped": [], "failed": {}},
-            "sources": [{"nos": [1], "title": "openai/gpt-oss-20b", "url": "https://huggingface.co/openai/gpt-oss-20b", "model_id": "openai/gpt-oss-20b"}]}
+            "sources": [{"nos": [1], "title": "openai/gpt-oss-20b", "url": "https://huggingface.co/openai/gpt-oss-20b", "model_id": "openai/gpt-oss-20b",
+                         "kinds": ["모델 메타데이터", "모델 카드"]}]}
 
 
 def failing_answer(question: str, model_id: str | None = None) -> dict:
@@ -128,6 +129,13 @@ at = new_app()
 at.sidebar.selectbox[0].select(MODEL_A).run()
 at.chat_input[0].set_value("실패할 질문").run()
 check("15 모델 모드 실패 → 기록 없음", len(chat(at, MODEL_A)) == 0 and len(at.error) == 1)
+
+# 16. 출처 유형 표시 (항목 메타데이터와 외부 문서를 구분해 표시)
+generator.answer = fake_answer
+at = new_app()
+at.chat_input[0].set_value("유형 표시 질문").run()
+shown = [m.value for m in at.markdown if "모델 메타데이터·모델 카드" in m.value]
+check("16 출처 유형 표시", len(shown) == 1, f"{shown[:1]}")
 
 generator.answer, collector.indexed_model_ids = real_answer, real_ids
 print(f"\n결과: {sum(results)}/{len(results)} PASS")

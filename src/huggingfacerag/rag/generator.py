@@ -1,4 +1,8 @@
 import re
+from functools import lru_cache
+from typing import TypedDict
+
+from langgraph.graph import END, START, StateGraph
 
 from huggingfacerag import config
 from huggingfacerag.ingest.collector import collect_models, indexed_model_ids
@@ -25,13 +29,21 @@ SYSTEM_PROMPT = """
 
 NO_EVIDENCE_ANSWER = "내부 문서에서 근거를 찾지 못해 답변할 수 없습니다."
 
+# 근거의 출처 유형 ("항목 메타데이터/외부 문서 구분"). 화면 문구라 프롬프트처럼 여기에 둔다
+#   summary: card_data(라이선스·언어 등)로 만든 모델 메타데이터 조각 / body: Hugging Face에서 받은 모델 카드 본문
+SOURCE_KIND = {"summary": "모델 메타데이터", "body": "모델 카드"}
+
+
+def source_kind(meta: dict) -> str:
+    return SOURCE_KIND.get(meta.get("chunk_type"), "모델 카드")
+
 
 def build_context(hits: list[dict]) -> str:
-    """ 검색 결과를 [번호] 붙인 텍스트로 만든다. """
+    """ 검색 결과를 [번호] (출처 유형) 제목 형태로 만든다. """
     blocks = []
     for i, hit in enumerate(hits, start=1):
         meta = hit["metadata"]
-        blocks.append(f"[{i}] {meta['title']}\n{hit["text"]}")
+        blocks.append(f"[{i}] ({source_kind(meta)}) {meta['title']}\n{hit["text"]}")
     return "\n\n".join(blocks)
 
 
@@ -49,9 +61,12 @@ def cited_sources(text: str, hits: list[dict]) -> list[dict]:
         meta = hit["metadata"]
         url = meta["source_url"]
         if url not in grouped:
-            # model_id는 캐시 무효화(6-2)에 쓴다. UI는 nos·title·url만 쓴다
-            grouped[url] = {"nos": [], "title": meta["title"], "url": url, "model_id": meta["model_id"]}
+            # model_id는 캐시 무효화(6-2)에, kinds는 출처 유형 표시에 쓴다
+            grouped[url] = {"nos": [], "title": meta["title"], "url": url, "model_id": meta["model_id"], "kinds": []}
         grouped[url]["nos"].append(i)
+        kind = source_kind(meta)
+        if kind not in grouped[url]["kinds"]:   # 같은 모델의 메타데이터·카드 본문을 함께 인용하면 둘 다
+            grouped[url]["kinds"].append(kind)
     return list(grouped.values())
 
 
@@ -85,25 +100,40 @@ def selected_summary(model_id: str) -> dict | None:
     return {"text": got["documents"][0], "metadata": got["metadatas"][0], "distance": None}
 
 
-def answer(question: str, model_id: str | None = None) -> dict:
-    """ model_id가 있으면(화면에서 모델을 고른 경우) 질문에 모델 이름이 없어도 그 모델 범위에서 답한다 """
+# ---------- RAG 파이프라인: LangGraph retrieve → generate ----------
+# 노드 함수를 이 파일에 두는 이유: 따로 빼면 generator ↔ graph 순환 import가 되고,
+# 실험 스크립트가 바꿔 끼우는 generator.retrieve·get_chat_model·cache.lookup이 노드에 적용되지 않는다
+
+class RagState(TypedDict, total=False):
+    question: str
+    model_id: str | None         # 화면에서 고른 모델
+    model_ids: list[str] | None  # 검색 범위. None = 범위 제한 없이 전체 검색
+    collected: dict | None       # 외부 수집을 했다면 그 결과 (UI·실험에서 확인용)
+    hits: list[dict]             # 생성에 넘길 근거
+    result: dict                 # 채워지면 끝 (캐시 적중·거절·답변)
+
+
+def retrieve_step(state: RagState) -> dict:
+    """ retrieve 노드: 생성 전까지의 모든 단계.
+        일찍 끝나면(캐시 적중·거절) {"result"}, 아니면 {"hits", "model_ids", "collected"}를 돌려준다. """
+    question, model_id = state["question"], state.get("model_id")
     summary = None
     if model_id:
         summary = selected_summary(model_id)
         if summary is None:
-            return refuse(None)   # 선택한 모델의 메타데이터 없이는 답하지 않음. 캐시 조회보다 먼저 확인
+            return {"result": refuse(None)}   # 선택한 모델의 메타데이터 없이는 답하지 않음. 캐시 조회보다 먼저 확인
         keywords, model_ids, missing = [], [model_id], []
     else:
         keywords = extract_model_keywords(question)
         model_ids = scope_model_ids(keywords)
         missing = [keyword for keyword in keywords if not matched_model_ids(keyword)]
-    collected = None      # 외부 수집을 했다면 그 결과 (UI·실험에서 확인용)
+    collected = None
 
     # 1. 답변 캐시: 질문한 모델 집합이 같고 질문이 충분히 비슷하면 LLM 없이 바로 답한다 (5단계)
     #    질문한 모델 중 아직 저장 안 된 게 있으면 건너뜀: 일부 모델만으로 만든 집합이 다른 캐시와 맞을 수 있음
     cached = None if missing else cache.lookup(question, model_ids)
     if cached:
-        return cached
+        return {"result": cached}
 
     # 2. 처음 보는 모델 → 외부에서 수집 후 범위를 다시 계산 (처음 한 번만 느림)
     for keyword in missing:
@@ -111,9 +141,9 @@ def answer(question: str, model_id: str | None = None) -> dict:
     if missing:
         model_ids = scope_model_ids(keywords)
     if model_ids == []:
-        return refuse(collected)
+        return {"result": refuse(collected)}
 
-    # 3. 근거 검색 → 답변 생성 → 인용 확인
+    # 3. 근거 검색
     hits = retrieve(question, model_ids=model_ids)
     if summary:
         # 선택한 모델의 요약을 근거 맨 앞에 항상 넣는다. 검색 결과의 같은 요약은 빼서 중복 없이 TOP_K개
@@ -121,23 +151,50 @@ def answer(question: str, model_id: str | None = None) -> dict:
                 if h["metadata"].get("chunk_type") != "summary" or h["metadata"]["model_id"] != model_id]
         hits = [summary] + rest[: config.TOP_K - 1]
     if not hits:
-        return refuse(collected)
+        return {"result": refuse(collected)}
+    return {"hits": hits, "model_ids": model_ids, "collected": collected}
 
+
+def generate_step(state: RagState) -> dict:
+    """ generate 노드: 프롬프트로 답하고 근거 검증·인용 출처·캐시 저장. {"result"}를 돌려준다. """
+    question, hits, collected = state["question"], state["hits"], state.get("collected")
     user_prompt = f"[문서]\n{build_context(hits)}\n\n[질문]\n{question}"
     response = get_chat_model().invoke([
         ("system", SYSTEM_PROMPT),
         ("human", user_prompt),
     ])
 
-    # 4. 근거 검증(6단계): 근거를 확인하지 못한 문장은 빼고 보여 준다. 남은 인용이 없으면 거절
+    # 근거 검증(6단계): 근거를 확인하지 못한 문장은 빼고 보여 준다. 남은 인용이 없으면 거절
     text = response.content
     issues = verify(text, hits)
     if issues:
         text = remove_sentences(text, issues)
     sources = cited_sources(text, hits)
     if not sources:
-        return refuse(collected)
+        return {"result": refuse(collected)}
 
     result = {"answer": text, "sources": sources, "collected": collected, "cached": False, "removed": len(issues)}
-    cache.save(question, model_ids, result)
-    return result
+    cache.save(question, state.get("model_ids"), result)
+    return {"result": result}
+
+
+def route_after_retrieve(state: RagState) -> str:
+    """ retrieve에서 이미 끝났으면(캐시 적중·거절) 바로 종료, 근거가 있으면 generate로 """
+    return END if "result" in state else "generate"
+
+
+@lru_cache
+def get_rag_graph():
+    builder = StateGraph(RagState)
+    builder.add_node("retrieve", retrieve_step)
+    builder.add_node("generate", generate_step)
+    builder.add_edge(START, "retrieve")
+    builder.add_conditional_edges("retrieve", route_after_retrieve, ["generate", END])
+    builder.add_edge("generate", END)
+    return builder.compile()
+
+
+def answer(question: str, model_id: str | None = None) -> dict:
+    """ RAG 파이프라인 실행. model_id가 있으면(화면에서 모델을 고른 경우)
+        질문에 모델 이름이 없어도 그 모델 범위에서 답한다. 호출마다 새 state로 시작한다(체크포인터 없음). """
+    return get_rag_graph().invoke({"question": question, "model_id": model_id})["result"]

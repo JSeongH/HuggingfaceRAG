@@ -180,3 +180,32 @@ AGENTS.md "협업 모드" 절차의 기록. 단계마다 회차별로 남긴다.
 - 권고(하) 2개 → **커밋 전 반영함**: ① 새 HF 링크가 URL을 직접 씀(AGENTS.md "URL은 config에만" 위반) → `config.HF_BASE_URL` ② 실험 정리가 model_key로 넓게 지움 → 만든 id 1개만 계산해 삭제
 - 반영 후 재실행에서 발견(Claude): selected_model_check 13번이 두 번째 실행부터 실패 — 첫 실행이 같은 질문을 캐시에 저장해 "검색 0개" 경로를 안 거침 → 13번만 캐시 조회·저장을 잠시 끔. **2회 연속 4/4 PASS**로 반복 가능 확인
 - 커밋: 이 기록과 같은 커밋 (`feat: 모델을 골라 질문하고 모델별로 대화를 따로 남기는…`)
+
+---
+
+## 10. LangGraph retrieve/generate 두 노드 + 근거 출처 유형 구분
+
+- 사전 확인(Claude): `uv run --with langgraph==1.2.10`(처음 고려한 버전)이 현재 langchain-core 1.6.12와 동작, 조건 분기·`draw_mermaid()` 확인
+
+### 회차 1 — 초안 검토 · 판정: REQUEST_CHANGES (Codex)
+| 심각도 | 지적 | 반영 (v2) |
+|---|---|---|
+| 중 | 옛 캐시(출처에 kinds 없음)는 유형 표시를 생략 → 출처 유형 표시 누락 | 조회 시 kinds 없는 캐시는 놓침 → 새로 답해 같은 id로 덮어씀(삭제 없음) |
+| 중 | ui_check는 answer()를 가짜로 바꿔 그래프·유형 표시를 검증 못 함, 옛 캐시·같은 URL 두 유형 동시 인용 시험 없음 | `scripts/graph_check.py`: 그래프를 실제로 실행하며 노드 실행 기록(stream updates) 확인 + 옛 캐시·두 유형·화면 표시 시험 |
+| 하 | 노드 반환 필드 명시 | retrieve: 조기 종료 `result` / 정상 `hits·model_ids·collected`, generate: `result` |
+- 확인(Codex): 체크포인터 없이 호출마다 새 state라 이전 result가 다음 호출을 조기 종료시키지 않음. 노드를 generator.py에 두면 테스트의 함수 교체가 유지됨
+
+### 회차 2 — 초안 v2 검토 · 판정: APPROVE (Codex)
+- 중 2개·하 1개 해결 확인. 권고(하): 옛 캐시를 "같은 id로 덮어씀"은 **똑같은 질문일 때만** 맞음(비슷한 질문이 적중했다면 새 질문 id로 저장) → 주석에 반영
+
+### 구현 + 확인 (Claude)
+- **의존성 판단**: `langgraph==1.2.10`은 설치된 langchain 1.4.6(langgraph>=1.2.12 요구)과 충돌해 `uv add` 실패. 사전 확인(`uv run --with`)은 langchain 없이 돌아 이 충돌을 못 잡았음 → langchain이 이미 깔아 둔 1.2.16을 `langgraph>=1.2.16`으로 직접 명시. 라이브러리 전체를 1.2.10으로 내리는 안(B)은 검증한 동작 전체를 다시 확인해야 해 택하지 않음. 버전 차이는 README에 기록
+- 반영: generator(`RagState`, `retrieve_step`·`generate_step`·`route_after_retrieve`, `get_rag_graph`, `answer()`는 그래프 실행만, `SOURCE_KIND`·`source_kind`, build_context에 출처 유형, cited_sources에 `kinds`), cache(kinds 없는 옛 캐시는 놓침), streamlit_app(출처 옆 유형 표시), ui_check(16 출처 유형 표시), scripts/graph_check.py·show_graph.py(새)
+- 결과: show_graph 노드 [retrieve, generate] / graph_check 6/6(2회 연속) / ui_check 12/12 / selected_model_check 4/4 / refresh_experiment 10/10 / check_metadata 문제 0 / 실제 질문 3개 변경 전과 같은 답·출처 + 유형
+- 구현 중 발견(Claude): graph_check 4번이 두 번째 실행부터 실패할 구조(지난 실행 캐시) → 시작 전에 그 질문 캐시만 지움 (④ 13번과 같은 실수를 반복하지 않게 미리 2회 실행)
+
+### 회차 3 — diff + 결과 검토 · 판정: APPROVE (Codex)
+- 승인 초안과 구현 일치, 단계 순서 보존, 옛 캐시 재생성·같은 URL 유형 병합·화면 표시 반영, 실험이 실제 그래프 stream으로 노드 실행을 검증
+- 의존성 판단 타당: langchain 1.4.6은 `langgraph>=1.2.12,<1.3.0` 요구 → 1.2.10과 충돌, uv.lock은 1.2.16 고정. 버전 차이는 README에 기록할 것
+- 권고(하) → **후속 작업으로 남김**: graph_check는 비슷한 질문 캐시·실제 LLM에 영향을 받아 완전한 재현성에 한계 → 격리 캐시·실패 시 exit 1 / 실험의 모델·경로 상수를 config로
+- 커밋: 이 기록과 같은 커밋 (`feat: RAG 파이프라인을 LangGraph retrieve·generate 두 노드로…`)
