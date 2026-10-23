@@ -210,6 +210,72 @@ expected = {
 }
 check("20 진행 상태 4경로", states == expected, f"{states}")
 
+# 21~25. 두 모델 비교 모드. compare_models를 가짜로 바꾼다
+MODE_COMPARE = "🆚 모델 비교"
+compare_calls = []
+real_compare = generator.compare_models
+
+
+def fake_compare(a: str, b: str) -> dict:
+    compare_calls.append((a, b))
+    pair = sorted([a, b])
+    return {"answer": f"| 항목 | {pair[0]} | {pair[1]} |\n|---|---|---|\n| 라이선스 | apache-2.0 [1] | 확인되지 않음 |",
+            "cached": False, "removed": 1, "collected": None,
+            "sources": [{"nos": [1], "title": pair[0], "url": f"https://huggingface.co/{pair[0]}", "model_id": pair[0],
+                         "kinds": ["모델 메타데이터"]}]}
+
+
+def failing_compare(a: str, b: str) -> dict:
+    compare_calls.append((a, b))
+    raise RuntimeError("주입된 비교 실패")
+
+
+def compare_app(fake) -> AppTest:
+    generator.compare_models = fake
+    compare_calls.clear()
+    at = new_app()
+    at.session_state["pending_question"] = "남아 있던 예시"
+    at.button_group(key="mode").set_value(MODE_COMPARE).run()
+    return at
+
+
+generator.answer = fake_answer
+at = compare_app(fake_compare)
+compare_button = [b for b in at.button if "비교하기" in b.label]
+check("21 비교 모드: 채팅 입력·예시 없음, 남은 예시 질문은 버리고 answer 호출 없음",
+      len(at.chat_input) == 0 and not examples(at) and not calls and "pending_question" not in at.session_state
+      and len(compare_button) == 1 and not at.exception, f"채팅 {len(at.chat_input)}, 호출 {calls}")
+
+at.selectbox(key="compare_b").select(at.selectbox(key="compare_a").value).run()
+check("22 같은 모델 두 개 → 비교하기 비활성", [b for b in at.button if "비교하기" in b.label][0].disabled)
+
+at.selectbox(key="compare_a").select(MODEL_B).run()
+at.selectbox(key="compare_b").select(MODEL_A).run()
+[b for b in at.button if "비교하기" in b.label][0].click().run()
+table = [m.value for m in at.markdown if m.value.startswith("| 항목 |")]
+notice = any("원문 라이선스를 확인하세요" in c.value for c in at.caption)
+check("23 비교 → 표·출처·라이선스 안내·배지(문장·칸), 열은 이름순",
+      compare_calls == [(MODEL_B, MODEL_A)] and table and table[0].startswith(f"| 항목 | {MODEL_A} | {MODEL_B} |")
+      and any("출처" in e.label for e in at.expander) and notice
+      and any("근거 미확인 문장·칸 1개 제외" in m.value for m in at.markdown)
+      and [(s.label, s.state) for s in at.status] == [("비교 완료", "complete")], f"{compare_calls}, {table[:1]}")
+
+at.selectbox(key="compare_a").select(MODEL_A).run()
+at.selectbox(key="compare_b").select(MODEL_B).run()
+same_pair = any(m.value.startswith("| 항목 |") for m in at.markdown)
+at.selectbox(key="compare_b").select([o for o in at.selectbox(key="compare_b").options if o not in (MODEL_A, MODEL_B)][0]).run()
+other_pair = any(m.value.startswith("| 항목 |") for m in at.markdown)
+check("24 결과는 같은 쌍(순서 무관)일 때만 표시, 다시 호출 없음", same_pair and not other_pair and len(compare_calls) == 1)
+
+at = compare_app(failing_compare)
+at.selectbox(key="compare_b").select(MODEL_A).run()
+[b for b in at.button if "비교하기" in b.label][0].click().run()
+errors = [e.value for e in at.error]
+check("25 비교 실패 → 오류 상태·고정 문구·내부 내용 없음",
+      [(s.label, s.state) for s in at.status] == [("비교 중 오류가 났습니다", "error")]
+      and errors == ["비교 중 오류가 났습니다. 잠시 후 다시 시도해 주세요."] and not at.exception, f"{errors}")
+generator.compare_models = real_compare
+
 generator.answer, collector.indexed_model_ids = real_answer, real_ids
 print(f"\n결과: {sum(results)}/{len(results)} PASS")
 sys.exit(0 if all(results) else 1)   # 하나라도 실패하면 종료 코드 1

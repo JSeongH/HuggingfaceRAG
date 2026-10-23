@@ -4,7 +4,6 @@ LangGraph 파이프라인을 실제로 실행해 노드 실행 순서와 출처 
 ⚠️ 실제 DB·LLM을 쓴다. 정상 질문의 답은 실제 캐시에 저장된다(정상 사용과 같음).
    5번이 만든 실험용 캐시 1건은 끝에 그 id만 지운다.
 """
-import hashlib
 import json
 
 from huggingfacerag.rag import cache
@@ -30,8 +29,7 @@ def run(question: str, model_id: str | None = None) -> tuple[list[str], dict]:
     return nodes, result
 
 
-def cache_id(question: str, model_ids: list[str] | None) -> str:
-    return hashlib.sha256(f"{cache.model_key(model_ids)}\n{question}".encode("utf-8")).hexdigest()
+cache_id = cache.cache_id   # 캐시 id 계산은 cache.py 한 곳에서
 
 
 # 1. 구조

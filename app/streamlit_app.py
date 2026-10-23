@@ -9,7 +9,7 @@ st.set_page_config(page_title="오픈소스 AI 모델 검색기", page_icon="�
 try:
     from huggingfacerag import config
     from huggingfacerag.ingest.collector import indexed_model_ids
-    from huggingfacerag.rag.generator import answer
+    from huggingfacerag.rag.generator import answer, compare_models
     from huggingfacerag.store.vectordb import get_cache_collection, get_collection
 except MissingKeyError:
     # config.py가 LLM_API_KEY가 없으면 멈춘다(fail-fast). 트레이스백 대신 할 일만 안내한다
@@ -37,6 +37,10 @@ MODEL_EXAMPLES = [
 ]
 # 모델을 고르지 않은 대화(질문에서 모델 이름을 찾는 모드)의 대화 키
 ALL_MODELS_KEY = "__all__"
+# 본문 모드. 비교는 대화가 아니라 표 한 건이라 질의응답과 화면을 나눈다
+MODE_QA, MODE_COMPARE = "💬 질의응답", "🆚 모델 비교"
+LICENSE_NOTICE = ("⚖️ 라이선스는 모델 카드에 적힌 표기를 옮긴 것입니다. "
+                  "실제로 쓰기 전에 Hugging Face의 원문 라이선스를 확인하세요.")
 
 
 def knowledge_stats() -> dict:
@@ -76,7 +80,8 @@ def render_badges(message: dict) -> None:
     if collected and collected["added"]:
         st.badge(f"🔎 외부에서 모델 {len(collected['added'])}개 수집·저장", color="orange")
     if message.get("removed"):
-        st.badge(f"🔍 근거 미확인 문장 {message['removed']}개 제외", color="gray")
+        # 문장은 빼고, 표의 칸은 "확인되지 않음"으로 바꾼다 (6단계)
+        st.badge(f"🔍 근거 미확인 문장·칸 {message['removed']}개 제외", color="gray")
     if message.get("elapsed") is not None:
         st.badge(f"⏱ {message['elapsed']:.1f}초", color="blue")
 
@@ -160,6 +165,47 @@ def ask(question: str, model_id: str | None) -> None:
     chat.append(bot_message)
 
 
+def render_compare(model_options: list[str]) -> None:
+    """ 두 모델 비교표. 결과는 마지막 1건만 보관하고, 지금 고른 쌍의 결과일 때만 보여 준다 """
+    if len(model_options) < 2:
+        st.info("비교하려면 저장된 모델이 2개 이상 있어야 합니다.")
+        return
+    col_a, col_b = st.columns(2)
+    model_a = col_a.selectbox("모델 A", model_options, index=0, key="compare_a")
+    model_b = col_b.selectbox("모델 B", model_options, index=1, key="compare_b")
+    pair = sorted([model_a, model_b])
+    st.caption("표의 열은 모델 이름순으로 정렬해 보여 줍니다. (A·B 순서를 바꿔도 같은 결과)")
+    if st.button("🆚 비교하기", type="primary", disabled=model_a == model_b,
+                 help="서로 다른 두 모델을 고르세요." if model_a == model_b else None):
+        with st.status("두 모델의 카드에서 근거를 모아 비교표를 만드는 중…", expanded=False) as status:
+            try:
+                start = time.perf_counter()
+                result = compare_models(model_a, model_b)
+                elapsed = time.perf_counter() - start
+                label = ("⚡ 이전 비교 결과를 가져왔어요" if result["cached"]
+                         else "비교 완료" if result["sources"] else "비교할 근거를 찾지 못했어요")
+                status.update(label=label, state="complete")
+                st.session_state.compare_result = {"pair": pair, "result": {**result, "elapsed": elapsed}}
+            except Exception:
+                status.update(label="비교 중 오류가 났습니다", state="error")
+                st.error("비교 중 오류가 났습니다. 잠시 후 다시 시도해 주세요.")   # 예외 내용은 보이지 않는다
+                return
+
+    saved = st.session_state.get("compare_result")
+    if not saved or saved["pair"] != pair:
+        return
+    result = saved["result"]
+    with st.container(border=True):
+        st.markdown(result["answer"])
+        if result["sources"]:
+            render_sources(result["sources"])
+            st.caption(LICENSE_NOTICE)
+        else:
+            # 근거가 없거나 표 머리행(열 = 모델)을 확인하지 못하면 보여 주지 않는다 (요구사항 2)
+            st.caption("💡 두 모델 중 메타데이터가 없는 모델이 있거나 표를 검증하지 못했어요. 다른 모델로 시도해 보세요.")
+        render_badges(result)
+
+
 st.session_state.setdefault("chats", {})   # {대화 키: [메시지…]}
 
 # ---------- 사이드바 위쪽: 질문할 모델 선택 (본문보다 먼저 그려야 고른 값이 이번 실행에 반영된다) ----------
@@ -185,7 +231,8 @@ with st.sidebar:
 # ---------- 본문 ----------
 st.title("🤗 오픈소스 AI 모델 검색기")
 st.caption("Hugging Face 모델의 라이선스·지원 언어·용도·차이를 물어보세요. 답변마다 근거 문서를 함께 보여 드립니다.")
-st.markdown(f"**지금 대화:** `{selected}`" if selected else "**지금 대화:** 전체 (질문에서 모델 이름을 찾아 답해요)")
+mode = st.segmented_control("모드", [MODE_QA, MODE_COMPARE], default=MODE_QA, required=True, key="mode",
+                            label_visibility="collapsed")
 
 # 색인 0건 안내. 모델 이름이 있는 질문은 외부 수집으로 답할 수 있어 채팅은 막지 않는다
 try:
@@ -199,21 +246,28 @@ if index_empty:
 
 # 직접 입력과 예시 버튼을 한 경로로: 예시는 pop으로 한 번만 쓰여 rerun·오류 뒤 다시 보내지 않는다
 # 예시를 먼저 꺼내 둔다 → 직접 입력이 함께 들어와도 예시가 남아 다음에 다시 보내지지 않음. 직접 입력이 우선
+# 비교 모드로 바꾸면 남은 예시 질문은 버린다 (모드를 바꾼 뒤 질문이 늦게 나가는 혼동 방지)
 pending = st.session_state.pop("pending_question", None)
-question = st.chat_input("Hugging Face 모델에 대해 물어보세요.") or pending
 
-if not current_chat() and not question:
-    st.markdown("##### 이런 걸 물어볼 수 있어요")
-    examples = ([q.format(name=selected.split("/")[-1]) for q in MODEL_EXAMPLES] if selected else EXAMPLE_QUESTIONS)
-    cols = st.columns(2)
-    for i, example in enumerate(examples):
-        cols[i % 2].button(example, key=f"example_{i}", on_click=submit_example, args=(example,), use_container_width=True)
+if mode == MODE_COMPARE:
+    # 비교 모드에는 채팅 입력을 그리지 않는다 (입력이 질의응답 대화로 들어가는 혼동 방지)
+    render_compare([m for m in model_options if m is not None])
+else:
+    st.markdown(f"**지금 대화:** `{selected}`" if selected else "**지금 대화:** 전체 (질문에서 모델 이름을 찾아 답해요)")
+    question = st.chat_input("Hugging Face 모델에 대해 물어보세요.") or pending
 
-for message in current_chat():
-    render_message(message)
+    if not current_chat() and not question:
+        st.markdown("##### 이런 걸 물어볼 수 있어요")
+        examples = ([q.format(name=selected.split("/")[-1]) for q in MODEL_EXAMPLES] if selected else EXAMPLE_QUESTIONS)
+        cols = st.columns(2)
+        for i, example in enumerate(examples):
+            cols[i % 2].button(example, key=f"example_{i}", on_click=submit_example, args=(example,), use_container_width=True)
 
-if question:
-    ask(question, selected)
+    for message in current_chat():
+        render_message(message)
+
+    if question:
+        ask(question, selected)
 
 # ---------- 사이드바 (답변 처리 뒤에 그려 방금 저장한 것까지 반영) ----------
 with st.sidebar:

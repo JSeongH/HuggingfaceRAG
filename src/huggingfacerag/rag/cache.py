@@ -30,7 +30,12 @@ def is_expired(meta: dict, now: datetime | None = None) -> bool:
     return now - created >= timedelta(days=config.CACHE_MAX_AGE_DAYS)
 
 
-def lookup(question: str, model_ids: list[str] | None) -> dict | None:
+def cache_id(question: str, model_ids: list[str] | None, mode: str = "qa") -> str:
+    """ 캐시 id. 같은 질문이라도 모드(qa/compare)나 모델 집합이 다르면 다른 캐시 """
+    return hashlib.sha256(f"{mode}\n{model_key(model_ids)}\n{question}".encode("utf-8")).hexdigest()
+
+
+def lookup(question: str, model_ids: list[str] | None, mode: str = "qa") -> dict | None:
     """ 모델 집합이 같은 캐시 중 가장 가까운 질문을 찾아, CACHE_THRESHOLD 이하면 그 답을 돌려준다. """
     if model_ids == []:
         return None   # 모델 이름은 있는데 아직 저장된 모델이 없음 → 캐시도 있을 수 없음
@@ -41,7 +46,8 @@ def lookup(question: str, model_ids: list[str] | None) -> dict | None:
     result = collection.query(
         query_embeddings=[get_embeddings().embed_query(question)],
         n_results=1,
-        where={"model_key": model_key(model_ids)},
+        # 모드(qa: 질의응답 / compare: 모델 비교표)가 다르면 절대 맞지 않게. mode 없는 옛 캐시는 어떤 조회에도 안 걸림
+        where={"$and": [{"model_key": model_key(model_ids)}, {"mode": mode}]},
         include=["metadatas", "distances"],
     )
     if not result["ids"][0]:
@@ -69,12 +75,13 @@ def lookup(question: str, model_ids: list[str] | None) -> dict | None:
     }
 
 
-def save(question: str, model_ids: list[str] | None, result: dict) -> None:
+def save(question: str, model_ids: list[str] | None, result: dict, mode: str = "qa") -> None:
     """ 출처가 있는 답만 저장한다. 같은 질문은 id(해시)가 같아 덮어쓴다. """
     if not result["sources"]:
         return   # 거절은 저장하지 않음: 외부 수집 후 나중엔 답할 수 있게 될 수 있다
     metadata: CacheMetadata = {
         "model_key": model_key(model_ids),
+        "mode": mode,
         # 실제로 인용한 모델. 전체 검색(model_key="") 캐시도 근거가 바뀌면 지울 수 있게 (6-2)
         "source_models": "|".join(sorted({s["model_id"] for s in result["sources"]})),
         "answer": result["answer"],
@@ -83,8 +90,8 @@ def save(question: str, model_ids: list[str] | None, result: dict) -> None:
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     get_cache_collection().upsert(
-        # 같은 질문이라도 모델 집합이 다르면 다른 캐시 (화면에서 고른 모델 A·B에 같은 "라이선스는?"을 물어도 덮어쓰지 않게)
-        ids=[hashlib.sha256(f"{metadata['model_key']}\n{question}".encode("utf-8")).hexdigest()],
+        # 같은 질문이라도 모드·모델 집합이 다르면 다른 캐시 (모델 A·B에 같은 "라이선스는?"을 물어도 덮어쓰지 않게)
+        ids=[cache_id(question, model_ids, mode)],
         embeddings=[get_embeddings().embed_query(question)],
         documents=[question],
         metadatas=[metadata],

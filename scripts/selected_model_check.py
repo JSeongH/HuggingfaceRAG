@@ -3,7 +3,6 @@
   uv run python scripts/selected_model_check.py
 ⚠️ 11번은 실제 답변 캐시에 답을 저장한다(정상 사용과 같음). 실험용으로 만든 가짜 캐시 1건(v3)은 끝에 지운다.
 """
-import hashlib
 
 import huggingfacerag.rag.generator as generator
 from huggingfacerag.rag import cache
@@ -49,7 +48,7 @@ cache.save(fake_q, [NO_MODEL], {"answer": "가짜 캐시 답[1]", "sources": [{"
 r = generator.answer(fake_q, model_id=NO_MODEL)
 check("v3 요약 없는 모델은 캐시보다 먼저 거절", not r["cached"] and r["sources"] == [] and not llm_calls)
 # 이 실험이 만든 가짜 캐시 1건만 지운다 (cache.save와 같은 규칙으로 id를 계산)
-fake_ids = [hashlib.sha256(f"{cache.model_key([NO_MODEL])}\n{fake_q}".encode("utf-8")).hexdigest()]
+fake_ids = [cache.cache_id(fake_q, [NO_MODEL])]   # cache.save와 같은 규칙(모드 qa)
 get_cache_collection().delete(ids=fake_ids)
 generator.get_chat_model = real_chat
 
@@ -57,7 +56,7 @@ generator.get_chat_model = real_chat
 #    캐시를 잠시 끈다: 켜 두면 두 번째 실행부터 캐시가 답해 "검색 0개" 경로를 시험하지 못한다
 real_retrieve, real_lookup, real_save = generator.retrieve, cache.lookup, cache.save
 generator.retrieve = lambda question, model_ids=None: []
-cache.lookup, cache.save = (lambda question, model_ids: None), (lambda question, model_ids, result: None)
+cache.lookup, cache.save = (lambda question, model_ids, mode="qa": None), (lambda question, model_ids, result, mode="qa": None)
 r = generator.answer("이 모델은 어떤 작업에 쓰여?", model_id=MODEL_B)
 generator.retrieve, cache.lookup, cache.save = real_retrieve, real_lookup, real_save
 check("13 검색 0개 + 요약 → 요약 근거로 답", titles(r) == [MODEL_B] and not r["cached"], f"{r['answer'][:40]!r}")

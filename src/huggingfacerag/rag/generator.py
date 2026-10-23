@@ -8,7 +8,7 @@ from huggingfacerag import config
 from huggingfacerag.ingest.collector import collect_models, indexed_model_ids
 from huggingfacerag.llm import get_chat_model
 from huggingfacerag.rag import cache
-from huggingfacerag.rag.verify import remove_sentences, verify
+from huggingfacerag.rag.verify import remove_sentences, verify, verify_table
 from huggingfacerag.search.external import extract_model_keywords, matches_model, search_hub_models, starts_with_model
 from huggingfacerag.search.retriever import retrieve
 from huggingfacerag.store.vectordb import get_collection
@@ -28,6 +28,25 @@ SYSTEM_PROMPT = """
 """
 
 NO_EVIDENCE_ANSWER = "내부 문서에서 근거를 찾지 못해 답변할 수 없습니다."
+
+# ---------- 도메인 특화 기능: 두 모델 비교표 ----------
+# 비교 질문 문구는 캐시 키(질문)와 근거 검색어로 쓴다. 모델은 정렬된 순서로 넣어 (A,B)·(B,A)가 같은 캐시가 되게 한다
+COMPARE_QUESTION = "{a}와 {b}의 라이선스, 작업 종류, 라이브러리, 기반 모델, 지원 언어, 크기(파라미터) 비교"
+COMPARE_ROWS = ("라이선스", "작업 종류", "라이브러리", "기반 모델", "지원 언어", "크기(파라미터)")
+COMPARE_PROMPT = """
+[role]
+너는 Hugging Face 모델 두 개를 비교하는 도우미야.
+
+[rules]
+1. 반드시 아래 [문서]에 있는 내용으로만 답하고 너의 사전 지식을 쓰면 안돼.
+2. 마크다운 표를 정확히 하나 만들어줘. 머리행은 아래 그대로 쓰고, 행은 {rows} 순서로 써줘.
+   | 항목 | {a} | {b} |
+   |---|---|---|
+3. 칸마다 그 열 모델의 근거 문서 번호를 [1]처럼 붙여줘. 다른 모델의 문서를 그 열의 근거로 쓰면 안돼.
+4. 문서에 없는 칸에는 "문서에 없음"이라고만 쓰고 번호를 붙이지 마.
+5. 표 아래에 두 모델의 가장 큰 차이를 한두 문장으로 쓰고, 문장마다 근거 번호를 붙여줘.
+6. 숫자와 단위는 문서에 적힌 그대로 써줘. 한국어로 답변해줘.
+"""
 
 # 근거의 출처 유형 ("항목 메타데이터/외부 문서 구분"). 화면 문구라 프롬프트처럼 여기에 둔다
 #   summary: card_data(라이선스·언어 등)로 만든 모델 메타데이터 조각 / body: Hugging Face에서 받은 모델 카드 본문
@@ -107,6 +126,7 @@ def selected_summary(model_id: str) -> dict | None:
 class RagState(TypedDict, total=False):
     question: str
     model_id: str | None         # 화면에서 고른 모델
+    compare: list[str] | None    # 비교할 두 모델, 정렬된 순서. 있으면 비교 경로
     model_ids: list[str] | None  # 검색 범위. None = 범위 제한 없이 전체 검색
     collected: dict | None       # 외부 수집을 했다면 그 결과 (UI·실험에서 확인용)
     hits: list[dict]             # 생성에 넘길 근거
@@ -116,6 +136,8 @@ class RagState(TypedDict, total=False):
 def retrieve_step(state: RagState) -> dict:
     """ retrieve 노드: 생성 전까지의 모든 단계.
         일찍 끝나면(캐시 적중·거절) {"result"}, 아니면 {"hits", "model_ids", "collected"}를 돌려준다. """
+    if state.get("compare"):
+        return retrieve_compare(state["question"], state["compare"])
     question, model_id = state["question"], state.get("model_id")
     summary = None
     if model_id:
@@ -155,17 +177,45 @@ def retrieve_step(state: RagState) -> dict:
     return {"hits": hits, "model_ids": model_ids, "collected": collected}
 
 
+def retrieve_compare(question: str, pair: list[str]) -> dict:
+    """ 비교 경로의 retrieve. 모델마다 따로 모아 근거가 한쪽으로 쏠리지 않게 한다.
+        모델마다 요약 조각 1 + 그 모델 범위 검색 TOP_K-1 (질의응답에서 모델 하나에 쓰는 근거 수와 같음) """
+    summaries = [selected_summary(m) for m in pair]
+    if None in summaries:
+        return {"result": refuse(None)}   # 한쪽이라도 메타데이터가 없으면 비교하지 않음. 캐시 조회보다 먼저 확인
+    cached = cache.lookup(question, pair, mode="compare")
+    if cached:
+        return {"result": cached}
+
+    hits = []
+    for model, summary in zip(pair, summaries):
+        rest = [h for h in retrieve(question, model_ids=[model]) if h["metadata"].get("chunk_type") != "summary"]
+        hits += [summary] + rest[: config.TOP_K - 1]
+    return {"hits": hits, "model_ids": pair, "collected": None}
+
+
 def generate_step(state: RagState) -> dict:
     """ generate 노드: 프롬프트로 답하고 근거 검증·인용 출처·캐시 저장. {"result"}를 돌려준다. """
     question, hits, collected = state["question"], state["hits"], state.get("collected")
-    user_prompt = f"[문서]\n{build_context(hits)}\n\n[질문]\n{question}"
+    pair = state.get("compare")
+    if pair:
+        system_prompt = COMPARE_PROMPT.format(a=pair[0], b=pair[1], rows=", ".join(COMPARE_ROWS))
+        user_prompt = f"[문서]\n{build_context(hits)}"
+    else:
+        system_prompt = SYSTEM_PROMPT
+        user_prompt = f"[문서]\n{build_context(hits)}\n\n[질문]\n{question}"
     response = get_chat_model().invoke([
-        ("system", SYSTEM_PROMPT),
+        ("system", system_prompt),
         ("human", user_prompt),
     ])
 
-    # 근거 검증(6단계): 근거를 확인하지 못한 문장은 빼고 보여 준다. 남은 인용이 없으면 거절
-    text = response.content
+    # 근거 검증(6단계): 표는 칸 단위로 먼저 검사해 문제 칸을 "확인되지 않음"으로 바꾸고,
+    # 나머지 문장은 근거를 확인하지 못하면 빼고 보여 준다. 남은 인용이 없으면 거절
+    checked = verify_table(response.content, hits, column_models=pair)
+    if checked is None:
+        # 비교표의 머리행(열 = 모델)이 정해진 모양이 아니면 어느 열이 어느 모델인지 확신할 수 없어 보여 주지 않는다
+        return {"result": refuse(collected)}
+    text, table_issues = checked
     issues = verify(text, hits)
     if issues:
         text = remove_sentences(text, issues)
@@ -173,8 +223,9 @@ def generate_step(state: RagState) -> dict:
     if not sources:
         return {"result": refuse(collected)}
 
-    result = {"answer": text, "sources": sources, "collected": collected, "cached": False, "removed": len(issues)}
-    cache.save(question, state.get("model_ids"), result)
+    result = {"answer": text, "sources": sources, "collected": collected, "cached": False,
+              "removed": len(table_issues) + len(issues)}
+    cache.save(question, state.get("model_ids"), result, mode="compare" if pair else "qa")
     return {"result": result}
 
 
@@ -198,3 +249,11 @@ def answer(question: str, model_id: str | None = None) -> dict:
     """ RAG 파이프라인 실행. model_id가 있으면(화면에서 모델을 고른 경우)
         질문에 모델 이름이 없어도 그 모델 범위에서 답한다. 호출마다 새 state로 시작한다(체크포인터 없음). """
     return get_rag_graph().invoke({"question": question, "model_id": model_id})["result"]
+
+
+def compare_models(model_a: str, model_b: str) -> dict:
+    """ 두 모델 비교표. 같은 그래프(retrieve → generate)를 비교 경로로 실행한다.
+        모델은 정렬해 질문 문구·표의 열 순서·캐시 키를 통일한다 (A,B와 B,A가 같은 결과·같은 캐시) """
+    pair = sorted([model_a, model_b])
+    question = COMPARE_QUESTION.format(a=pair[0], b=pair[1])
+    return get_rag_graph().invoke({"question": question, "compare": pair})["result"]

@@ -45,6 +45,7 @@ class CacheMetadata(TypedDict):
     answer: str           # 근거 검증(6-1)을 통과한 답변
     sources: str          # 출처 목록 JSON 문자열 [{nos, title, url, model_id}]. Chroma 메타데이터에 dict 목록 불가
     created_at: str       # 저장 시각 ISO 8601 UTC. CACHE_MAX_AGE_DAYS 기간 만료
+    mode: NotRequired[Literal["qa", "compare"]]   # qa: 질의응답 / compare: 모델 비교표. 없으면 이 필드 이전 캐시(조회에 안 걸림)
 
 
 def missing_fields(record: dict, schema: type) -> list[str]:
