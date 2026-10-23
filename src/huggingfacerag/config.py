@@ -73,6 +73,9 @@ RETRIEVE_CANDIDATES = TOP_K * 3
 # → "질문한 모델 집합이 같을 때"만 캐시를 비교하고, 그 안에서 거리로 거른다 (scripts/cache_experiment.py)
 # 모델이 같은 쌍: 맞혀야 함 최대 0.188 (한↔영) / 놓쳐야 함 0.356 (라이선스↔파라미터) → 가운데 임시값
 CACHE_THRESHOLD = 0.25
+# sha 변경 감지(scripts/refresh_models.py)가 주된 만료 장치. 이건 refresh를 한동안 안 돌렸을 때의 안전망
+# 사용자 결정(정책 값, 2026-10-23): 7일. 정책 공고가 분기마다 바뀌는 점을 고려
+CACHE_MAX_AGE_DAYS = 7
 
 # ---------- External Search ----------
 # ① 전체 검색 상위 N개 (조직 무관)

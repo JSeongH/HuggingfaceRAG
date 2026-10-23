@@ -13,10 +13,17 @@ def index_document(doc: dict) -> int:
     texts = [c["text"] for c in chunks]
     embeddings = get_embeddings().embed_documents(texts)
 
-    get_collection().upsert(
+    collection = get_collection()
+    collection.upsert(
         ids=[c["id"] for c in chunks],
         documents=texts,
         embeddings=embeddings,
         metadatas=[c["metadata"] for c in chunks],
     )
+    # 조각 수가 줄었을 때 남는 옛 조각 삭제. upsert가 먼저라 실패하면 옛 데이터가 그대로 남는다 (6-2)
+    new_ids = {c["id"] for c in chunks}
+    old_ids = collection.get(where={"model_id": doc["model_id"]}, include=[])["ids"]
+    stale = [i for i in old_ids if i not in new_ids]
+    if stale:
+        collection.delete(ids=stale)
     return len(chunks)

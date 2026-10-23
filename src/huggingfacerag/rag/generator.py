@@ -47,7 +47,8 @@ def cited_sources(text: str, hits: list[dict]) -> list[dict]:
         meta = hit["metadata"]
         url = meta["source_url"]
         if url not in grouped:
-            grouped[url] = {"nos": [], "title": meta["title"], "url": url}
+            # model_id는 캐시 무효화(6-2)에 쓴다. UI는 nos·title·url만 쓴다
+            grouped[url] = {"nos": [], "title": meta["title"], "url": url, "model_id": meta["model_id"]}
         grouped[url]["nos"].append(i)
     return list(grouped.values())
 

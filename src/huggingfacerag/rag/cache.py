@@ -1,6 +1,6 @@
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from huggingfacerag import config
 from huggingfacerag.llm import get_embeddings
@@ -10,6 +10,23 @@ from huggingfacerag.store.vectordb import get_cache_collection
 def model_key(model_ids: list[str] | None) -> str:
     """ 질문한 모델 집합을 비교용 문자열로. 모델 이름이 없는 질문은 빈 문자열. """
     return "|".join(sorted(model_ids)) if model_ids else ""
+
+
+def split_key(key: str) -> set[str]:
+    return set(filter(None, key.split("|")))
+
+
+def is_expired(meta: dict, now: datetime | None = None) -> bool:
+    """ created_at이 없거나 형식·시간대가 잘못되면 만료로 본다 (조회가 예외로 멈추지 않게).
+        now는 실험에서 시각을 고정할 때 쓴다. """
+    now = now or datetime.now(timezone.utc)
+    try:
+        created = datetime.fromisoformat(meta["created_at"])
+    except (KeyError, TypeError, ValueError):
+        return True
+    if created.tzinfo is None:
+        return True
+    return now - created >= timedelta(days=config.CACHE_MAX_AGE_DAYS)
 
 
 def lookup(question: str, model_ids: list[str] | None) -> dict | None:
@@ -33,6 +50,9 @@ def lookup(question: str, model_ids: list[str] | None) -> dict | None:
         return None
 
     meta = result["metadatas"][0][0]
+    if is_expired(meta):
+        collection.delete(ids=result["ids"][0])   # 오래된 답은 지우고 새로 답한다 (6-2)
+        return None
     return {
         "answer": meta["answer"],
         "sources": json.loads(meta["sources"]),
@@ -53,9 +73,26 @@ def save(question: str, model_ids: list[str] | None, result: dict) -> None:
         documents=[question],
         metadatas=[{
             "model_key": model_key(model_ids),
+            # 실제로 인용한 모델. 전체 검색(model_key="") 캐시도 근거가 바뀌면 지울 수 있게 (6-2)
+            "source_models": "|".join(sorted({s["model_id"] for s in result["sources"]})),
             "answer": result["answer"],
             # Chroma 메타데이터에는 dict 목록을 넣을 수 없어 문자열로 저장
             "sources": json.dumps(result["sources"], ensure_ascii=False),
             "created_at": datetime.now(timezone.utc).isoformat(),
         }],
     )
+
+
+def invalidate(model_ids: set[str]) -> int:
+    """ 질문 범위(model_key)나 인용 출처(source_models)에 이 모델이 들어간 캐시를 지운다. 지운 개수를 돌려준다. """
+    if not model_ids:
+        return 0
+    collection = get_cache_collection()
+    got = collection.get(include=["metadatas"])
+    # source_models가 없는 캐시(필드 추가 이전 형식)는 무엇을 인용했는지 알 수 없어 보수적으로 함께 지운다
+    ids = [cid for cid, meta in zip(got["ids"], got["metadatas"])
+           if "source_models" not in meta
+           or model_ids & (split_key(meta.get("model_key", "")) | split_key(meta["source_models"]))]
+    if ids:
+        collection.delete(ids=ids)
+    return len(ids)
