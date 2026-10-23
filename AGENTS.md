@@ -60,3 +60,23 @@ uv run streamlit run app/streamlit_app.py   # UI 실행 (3단계 이후)
 | PROGRESS.md | 단계가 끝날 때 갱신 | 읽기만 |
 
 두 에이전트의 의견이 다르면 둘 다 근거와 함께 사용자에게 보여 주고, 사용자가 실험으로 판단하게 한다.
+
+### 협업 모드 (2026-10-23 사용자가 위임)
+
+사용자가 하던 "승인"과 "커밋 검토"를 Codex가 맡는다. Claude가 Codex를 `codex exec -s read-only`로 불러 검토를 받는다.
+
+1. Claude: 단계 설계 + 코드 초안
+2. Codex: 초안 검토 → 첫 줄에 `APPROVE` 또는 `REQUEST_CHANGES`, 이어서 근거
+3. Claude: 승인이면 파일 수정·실험, 수정 요청이면 반영 후 2로
+4. Codex: 실제 diff와 실험 결과 검토 → 커밋 승인 여부
+5. Claude: 승인되면 커밋(push 금지), PROGRESS.md에 결과·결정 기록
+
+**기록 규칙:** 검토 과정은 `docs/REVIEW_LOG.md`에 단계별로 남긴다. 회차마다 판정(APPROVE/REQUEST_CHANGES)과 근거, 지적된 이슈와 반영 여부, 실험 결과, 커밋 해시, 사용자에게 넘긴 사항. 결정된 값과 배운 것은 지금처럼 PROGRESS.md에 쓴다.
+
+Codex 검토 기준: AGENTS.md 규칙 준수, 값에 실험 근거가 있는가, 기존 기능이 깨지지 않는가, 요구사항 1~3에 맞는가.
+
+다음은 여전히 **사용자에게** 확인한다.
+- Claude와 Codex의 의견이 두 번 이상 엇갈릴 때
+- 데이터 삭제, 전체 재수집처럼 되돌리기 어려운 작업
+- 실험이 아니라 정책으로 정하는 값
+- push, 외부 서비스 공개
