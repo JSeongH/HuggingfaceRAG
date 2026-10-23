@@ -4,22 +4,28 @@ from huggingfacerag.rag.generator import answer
 
 
 QUESTIONS = [
-    # A. DB에 있고 명확한 질문
+    # 4-2에서 저장됨 → 출처가 Meta-Llama-3-*여야 함 (Llama-3.2 아님)
+    "Llama 3의 라이선스는 뭐야?",
+    # 4-2에서 함께 저장됨 → 외부 수집 없이 답
+    "Llama 3.1의 라이선스는 뭐야?",
+    # 처음 보는 모델 → 1회차는 외부 수집(느림), 2회차는 내부에서 바로
+    "Mistral-7B는 어떤 언어를 지원해?",
+    # 기존 openai 문서
     "whisper-large-v3는 몇 개의 언어를 지원해?",
-    # B. 같은 질문을 영어로
-    "How many languages does Whisper Large V3 support?",
-    # C. 분야는 같지만 DB에 없는 것
-    "whisper-large-v3는 basemodel이 뭐야?",
-    # D. 전혀 관계없는 질문
-    "deepseek와 비교해서 whisper는 어떤 장점이 있어?",
-    # ⭐ 라이선스 질문
-    "gpt-oss-20b의 라이선스는 뭐야?",
+    # 모델이 두 개인 비교 질문 (검색어는 하나만 뽑힘 → 한계 확인용)
     "gpt-oss-20b와 gpt-oss-120b의 차이를 알려줘.",
+    # 모델 질문이 아님 → 거절, Hub 검색 없음
+    "오늘 서울 날씨는?",
 ]
 
 for q in QUESTIONS:
     start = time.perf_counter()
-    result = answer(q)
+    try:
+        result = answer(q)
+    except Exception as e:
+        # API 서버 지연 등으로 한 질문이 실패해도 나머지 질문은 계속
+        print(f"\n[질문] {q}  ❌ {type(e).__name__}: {e}")
+        continue
     elapsed = time.perf_counter() - start
 
     print(f"\n[질문] {q}  ({elapsed:.1f}초)")
@@ -27,3 +33,6 @@ for q in QUESTIONS:
     for s in result["sources"]:
         nos = "".join(f"[{n}]" for n in s["nos"])
         print(f"   {nos} {s['title']}  {s['url']}")
+    collected = result["collected"]
+    if collected:
+        print(f"   외부 수집: 추가 {len(collected['added'])} / 건너뜀 {len(collected['skipped'])} / 실패 {len(collected['failed'])}")

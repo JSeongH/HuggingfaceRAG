@@ -10,6 +10,10 @@ def render_message(message: dict) -> None:
         for source in message.get("sources", []):
             nos = "".join(f"[{n}]" for n in source["nos"])
             st.markdown(f"{nos} [{source['title']}]({source['url']})")
+        collected = message.get("collected")
+        if collected and collected["added"]:
+            # 요구사항 1이 보이게: 외부 검색 → 저장 → 다음엔 내부 문서로 답함
+            st.caption(f"🔎 외부에서 모델 {len(collected['added'])}개를 새로 수집해 저장했어요. 다음 질문부터는 내부 문서로 바로 답해요.")
 
 
 st.title("오픈소스 AI 모델 검색기")
@@ -24,7 +28,7 @@ if question := st.chat_input("Hugging Face 모델에 대해 물어보세요."):
     render_message(user_message)
 
     try:
-        with st.spinner("문서를 찾아 답변하는 중..."):
+        with st.spinner("문서를 찾는 중... (처음 보는 모델이면 외부에서 수집하느라 1분 정도 걸릴 수 있어요)"):
             result = answer(question)
     except Exception as e:
         st.error(f"답변 중 오류가 났습니다 ({type(e).__name__}). 잠시 후 다시 질문해 주세요.")
@@ -34,6 +38,7 @@ if question := st.chat_input("Hugging Face 모델에 대해 물어보세요."):
         "role": "assistant",
         "content": result["answer"],
         "sources": result["sources"],
+        "collected": result["collected"],
     }
     render_message(bot_message)
     # 성공했을 때만 질문과 답을 함께 저장 → 답 없는 질문이 기록에 남지 않음

@@ -2,7 +2,7 @@
 챗·임베딩 모델을 바꾼 뒤 한 번에 점검한다.
   uv run python scripts/check_models.py            # 설정·temperature·차원 점검 + 검색 거리 실험
   uv run python scripts/check_models.py --reindex  # 차원이 다르면 컬렉션을 지우고 다시 저장
-  uv run python scripts/check_models.py --full     # + 답변 실험, 키워드 실험, 응답 시간
+  uv run python scripts/check_models.py --full     # + 키워드 실험, 응답 시간 (DB를 바꾸지 않는 것만)
 """
 import subprocess
 import sys
@@ -81,10 +81,11 @@ def main():
     print("\n👉 '답 있음 최대'와 '답 없음 최소'를 보고 MAX_DISTANCE를 다시 정할 것")
 
     if "--full" in sys.argv:
-        run_script("ask_experiment.py")
+        # 확인만 하는 스크립트만 돌린다. ask_experiment.py는 answer()가 외부 수집(DB 저장)을 할 수 있어 제외
         run_script("external_experiment.py")
         run_script("measure_latency.py")
         print("\n👉 measure_latency 결과로 CHAT_TIMEOUT / EMBEDDING_TIMEOUT 주석 갱신")
+        print("👉 답변 품질은 scripts/ask_experiment.py로 따로 확인 (처음 보는 모델 질문은 외부 수집이 일어남)")
 
     print("\n===== 결과 =====")
     if failed_scripts:

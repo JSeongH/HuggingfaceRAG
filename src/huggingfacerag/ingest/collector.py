@@ -8,6 +8,12 @@ def is_indexed(model_id: str) -> bool:
     return len(get_collection().get(ids=[f"{model_id}::summary"])["ids"]) > 0
 
 
+def indexed_model_ids() -> list[str]:
+    """ 저장된 모든 모델의 id. (모델마다 summary 조각이 하나씩이라 그것만 가져온다) """
+    metadatas = get_collection().get(where={"chunk_type": "summary"}, include=["metadatas"])["metadatas"]
+    return [m["model_id"] for m in metadatas]
+
+
 def collect_models(model_ids: list[str]) -> dict:
     """ 아직 없는 모델만 카드를 받아 raw 보관 + 벡터 DB 저장한다. """
     result = {"added": [], "skipped": [], "failed": {}}
