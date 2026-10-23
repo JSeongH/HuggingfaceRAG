@@ -10,6 +10,8 @@ def render_message(message: dict) -> None:
         for source in message.get("sources", []):
             nos = "".join(f"[{n}]" for n in source["nos"])
             st.markdown(f"{nos} [{source['title']}]({source['url']})")
+        if message.get("cached"):
+            st.caption("⚡ 비슷한 이전 질문의 답변을 바로 가져왔어요.")
         collected = message.get("collected")
         if collected and collected["added"]:
             # 요구사항 1이 보이게: 외부 검색 → 저장 → 다음엔 내부 문서로 답함
@@ -39,6 +41,7 @@ if question := st.chat_input("Hugging Face 모델에 대해 물어보세요."):
         "content": result["answer"],
         "sources": result["sources"],
         "collected": result["collected"],
+        "cached": result["cached"],
     }
     render_message(bot_message)
     # 성공했을 때만 질문과 답을 함께 저장 → 답 없는 질문이 기록에 남지 않음

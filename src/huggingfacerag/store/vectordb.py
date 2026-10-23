@@ -12,3 +12,13 @@ def get_collection():
         name=config.COLLECTION_NAME,
         configuration={"hnsw": {"space": "cosine"}}
     )
+
+
+@lru_cache
+def get_cache_collection():
+    """ 답변 캐시용 컬렉션. 질문 임베딩과 답변·출처를 저장한다. """
+    client = chromadb.PersistentClient(path=str(config.VECTORDB_DIR))
+    return client.get_or_create_collection(
+        name=config.CACHE_COLLECTION_NAME,
+        configuration={"hnsw": {"space": "cosine"}}
+    )

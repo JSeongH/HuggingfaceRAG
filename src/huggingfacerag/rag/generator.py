@@ -2,6 +2,7 @@ import re
 
 from huggingfacerag.ingest.collector import collect_models, indexed_model_ids
 from huggingfacerag.llm import get_chat_model
+from huggingfacerag.rag import cache
 from huggingfacerag.search.external import extract_model_keywords, matches_model, search_hub_models, starts_with_model
 from huggingfacerag.search.retriever import retrieve
 
@@ -58,27 +59,42 @@ def matched_model_ids(keyword: str) -> list[str]:
     return prefix or matched
 
 
+def scope_model_ids(keywords: list[str]) -> list[str] | None:
+    """ 검색 범위로 쓸 저장된 모델 id들. 모델 이름이 없는 질문은 None(범위 제한 없음). """
+    if not keywords:
+        return None
+    # 검색어끼리 같은 모델을 가리키면 중복 제거
+    return list(dict.fromkeys(m for keyword in keywords for m in matched_model_ids(keyword)))
+
+
+def refuse(collected: dict | None) -> dict:
+    return {"answer": NO_EVIDENCE_ANSWER, "sources": [], "collected": collected, "cached": False}
+
+
 def answer(question: str) -> dict:
     keywords = extract_model_keywords(question)
-    model_ids = None      # None = 범위 제한 없이 내부 전체에서 검색
+    model_ids = scope_model_ids(keywords)
+    missing = [keyword for keyword in keywords if not matched_model_ids(keyword)]
     collected = None      # 외부 수집을 했다면 그 결과 (UI·실험에서 확인용)
 
-    if keywords:
-        model_ids = []
-        for keyword in keywords:
-            ids = matched_model_ids(keyword)
-            if not ids:
-                # 처음 보는 모델 → 외부에서 수집 후 다시 확인 (처음 한 번만 느림)
-                collected = collect_models(search_hub_models(keyword))
-                ids = matched_model_ids(keyword)
-            model_ids += ids
-        model_ids = list(dict.fromkeys(model_ids))   # 검색어끼리 같은 모델을 가리키면 중복 제거
-        if not model_ids:
-            return {"answer": NO_EVIDENCE_ANSWER, "sources": [], "collected": collected}
+    # 1. 답변 캐시: 질문한 모델 집합이 같고 질문이 충분히 비슷하면 LLM 없이 바로 답한다 (5단계)
+    #    질문한 모델 중 아직 저장 안 된 게 있으면 건너뜀: 일부 모델만으로 만든 집합이 다른 캐시와 맞을 수 있음
+    cached = None if missing else cache.lookup(question, model_ids)
+    if cached:
+        return cached
 
+    # 2. 처음 보는 모델 → 외부에서 수집 후 범위를 다시 계산 (처음 한 번만 느림)
+    for keyword in missing:
+        collected = collect_models(search_hub_models(keyword))
+    if missing:
+        model_ids = scope_model_ids(keywords)
+    if model_ids == []:
+        return refuse(collected)
+
+    # 3. 근거 검색 → 답변 생성 → 인용 확인
     hits = retrieve(question, model_ids=model_ids)
     if not hits:
-        return {"answer": NO_EVIDENCE_ANSWER, "sources": [], "collected": collected}
+        return refuse(collected)
 
     user_prompt = f"[문서]\n{build_context(hits)}\n\n[질문]\n{question}"
     response = get_chat_model().invoke([
@@ -89,5 +105,8 @@ def answer(question: str) -> dict:
     text = response.content
     sources = cited_sources(text, hits)
     if not sources:
-        return {"answer": NO_EVIDENCE_ANSWER, "sources": [], "collected": collected}
-    return {"answer": text, "sources": sources, "collected": collected}
+        return refuse(collected)
+
+    result = {"answer": text, "sources": sources, "collected": collected, "cached": False}
+    cache.save(question, model_ids, result)
+    return result

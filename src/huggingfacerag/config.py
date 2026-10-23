@@ -46,6 +46,8 @@ CHUNK_OVERLAP = CHUNK_SIZE // 10
 
 # ---------- Vector DB ----------
 COLLECTION_NAME = "model_documents"
+# 5단계 답변 캐시. 근거 문서(model_documents)와 섞이지 않게 따로 둔다
+CACHE_COLLECTION_NAME = "answer_cache"
 
 # ---------- Retrieval ----------
 # large 기준 질문 12개 (1등 거리, scripts/check_models.py):
@@ -65,6 +67,12 @@ TOP_K = 5
 # Qwen2.5-7B 질문에서 상위 8개가 전부 7개 변형의 같은 소개 문단이었음 (4-4)
 # 10·20·30개로 시험해 중복 제거 후 상위 5개가 같았음 → 여유를 둔 TOP_K의 3배
 RETRIEVE_CANDIDATES = TOP_K * 3
+
+# ---------- Answer Cache ----------
+# 질문끼리 거리만 보면 위험: 20b↔120b 라이선스 0.058이 바꿔 말한 질문(0.072~0.188)보다 가까움
+# → "질문한 모델 집합이 같을 때"만 캐시를 비교하고, 그 안에서 거리로 거른다 (scripts/cache_experiment.py)
+# 모델이 같은 쌍: 맞혀야 함 최대 0.188 (한↔영) / 놓쳐야 함 0.356 (라이선스↔파라미터) → 가운데 임시값
+CACHE_THRESHOLD = 0.25
 
 # ---------- External Search ----------
 # ① 전체 검색 상위 N개 (조직 무관)
