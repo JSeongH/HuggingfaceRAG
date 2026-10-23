@@ -6,6 +6,7 @@
                                    카드 본문·YAML(card_data)과 아래 필드만 저장하며, Hub API 응답 전체가 아니다.
                                    (1-5에서 정한 "API의 pipeline_tag·library_name·tags 보관 + 카드 우선 대체 규칙"은 아직 구현 안 함)
   ChunkMetadata  model_documents   근거 조각(본문 조각 + 요약 조각)마다 붙는 메타데이터
+  ModelMetadata model_metadata    모델 1개의 항목 메타데이터 (8-6). 조건 기반 탐색의 필터 필드
   CacheMetadata  answer_cache      답변 캐시 1건의 메타데이터 (질문은 documents, 임베딩은 질문 임베딩)
 
 필드는 "어떤 기능이 그 필드를 쓰는가"에서 거꾸로 정했다 (1-5 결정: 최소 필드로 시작, 기능이 필요할 때 추가).
@@ -37,6 +38,31 @@ class ChunkMetadata(TypedDict):
     sha: NotRequired[str]                     # is_current(6-2): 모든 조각이 현재 sha여야 갱신 완료
     chunk_index: int                          # 본문 조각 순서 0,1,2…, 요약 조각은 -1
     chunk_type: Literal["body", "summary"]    # summary: card_data로 만든 요약 (모델마다 1개, id "{model_id}::summary")
+
+
+# 항목 메타데이터 컬렉션(8-6)의 필터 필드 ↔ card_data 키. 값은 목록으로 정규화해 "|"로 이어 저장한다
+# (Chroma 메타데이터 값은 str·int·float·bool만, None·목록 불가). 없으면 ""
+METADATA_FILTER_FIELDS = {
+    "license": "license",
+    "pipeline_tag": "pipeline_tag",
+    "library_name": "library_name",
+    "languages": "language",
+    "base_model": "base_model",
+}
+
+
+class ModelMetadata(TypedDict):
+    model_id: str
+    title: str
+    source_url: str
+    source_type: Literal["hf"]
+    fetched_at: str
+    sha: NotRequired[str]   # 조각(model_documents)의 sha와 같아야 탐색에 쓴다 (갱신이 덜 끝난 모델 제외)
+    license: str            # 아래 5개: 조건 탐색 필터. "a|b" 또는 ""
+    pipeline_tag: str
+    library_name: str
+    languages: str
+    base_model: str
 
 
 class CacheMetadata(TypedDict):

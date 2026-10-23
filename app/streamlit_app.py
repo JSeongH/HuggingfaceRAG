@@ -9,6 +9,7 @@ st.set_page_config(page_title="오픈소스 AI 모델 검색기", page_icon="�
 try:
     from huggingfacerag import config
     from huggingfacerag.ingest.collector import indexed_model_ids
+    from huggingfacerag.rag.explore import FIELD_LABELS, find_models
     from huggingfacerag.rag.generator import answer, compare_models
     from huggingfacerag.store.vectordb import get_cache_collection, get_collection
 except MissingKeyError:
@@ -38,7 +39,21 @@ MODEL_EXAMPLES = [
 # 모델을 고르지 않은 대화(질문에서 모델 이름을 찾는 모드)의 대화 키
 ALL_MODELS_KEY = "__all__"
 # 본문 모드. 비교는 대화가 아니라 표 한 건이라 질의응답과 화면을 나눈다
-MODE_QA, MODE_COMPARE = "💬 질의응답", "🆚 모델 비교"
+MODE_QA, MODE_COMPARE, MODE_EXPLORE = "💬 질의응답", "🆚 모델 비교", "🔎 조건으로 찾기"
+EXPLORE_EXAMPLES = [
+    "MIT 라이선스인 음성 인식 모델",
+    "한국어와 영어를 모두 지원하는 모델",
+    "MIT 라이선스가 아닌 음성 인식 모델",   # 예시는 결과가 EXPLORE_CANDIDATES(20) 이하인 조건으로 (explore_check: 1·8·11개)
+]
+# 조건 탐색 상태별 안내 (rag/explore.find_models의 status)
+EXPLORE_STATUS_LABELS = {
+    "ok": "조건에 맞는 모델을 찾았어요",
+    "none": "조건에 맞는 저장 모델이 없어요",
+    "unverified": "후보를 확인하지 못했어요",
+    "unsupported": "확인할 수 없는 조건이 있어요",
+    "too_many": "조건에 맞는 모델이 너무 많아요",
+    "failed": "조건을 해석하지 못했어요",
+}
 LICENSE_NOTICE = ("⚖️ 라이선스는 모델 카드에 적힌 표기를 옮긴 것입니다. "
                   "실제로 쓰기 전에 Hugging Face의 원문 라이선스를 확인하세요.")
 
@@ -165,6 +180,80 @@ def ask(question: str, model_id: str | None) -> None:
     chat.append(bot_message)
 
 
+def start_chat(model_id: str) -> None:
+    """ 탐색 카드 버튼 콜백: 그 모델을 고르고 질의응답으로 → 그 모델의 대화로 이어진다 """
+    st.session_state.selected_model = model_id
+    st.session_state.mode = MODE_QA
+
+
+def submit_explore_example(condition: str) -> None:
+    st.session_state.explore_condition = condition
+    st.session_state.explore_pending = True
+
+
+def render_explore_result(result: dict) -> None:
+    status = result["status"]
+    if result["described"]:
+        st.caption("이렇게 이해했어요: " + " · ".join(result["described"]))
+    if result["stale"]:
+        st.caption(f"갱신이 끝나지 않은 모델 {result['stale']}개는 제외했어요.")
+    if status == "ok":
+        st.success(f"{len(result['models'])}개 모델 (조건에 맞는 저장 모델 {result['matched']}개)")
+        cols = st.columns(2)
+        for i, model in enumerate(result["models"]):
+            with cols[i % 2].container(border=True):
+                st.markdown(f"**{model['model_id']}**")
+                st.caption(model["reason"])
+                # 근거: 그 모델의 항목 메타데이터 문서 (제목·원문 출처)
+                st.markdown(f"**[1]** [{model['title']}]({model['url']}) · {'·'.join(model['kinds'])}")
+                st.button("💬 이 모델에 질문하기", key=f"explore_ask_{i}", on_click=start_chat, args=(model["model_id"],),
+                          use_container_width=True)
+    elif status == "none":
+        # 정보가 없는 모델·갱신 미완료로 뺀 모델이 있으면 "없다"고 단정하지 않는다
+        unchecked = result["unknown"] + result["stale"]
+        if unchecked:
+            st.info(f"확인한 모델 중에는 조건에 맞는 저장 모델이 없어요. 다만 조건에 쓴 정보가 없거나 갱신이 끝나지 않은 모델 "
+                    f"{unchecked}개는 확인하지 못해 없다고 단정할 수는 없어요.")
+        else:
+            st.info("조건에 맞는 저장 모델이 없어요. 질의응답에서 모델 이름으로 물으면 Hugging Face에서 찾아 저장합니다.")
+    elif status == "unsupported":
+        st.warning("메타데이터로 확인할 수 없는 조건이 있어 결과를 보여 드리지 않아요: " + " · ".join(result["unsupported"]))
+        st.caption("찾을 수 있는 조건: " + " · ".join(FIELD_LABELS.values()))
+    elif status == "too_many":
+        st.info(f"조건에 맞는 모델이 {result['matched']}개로 많아요({config.EXPLORE_CANDIDATES}개까지 보여 드려요). 조건을 더 좁혀 주세요.")
+    elif status == "unverified":
+        st.warning("후보는 있지만 확인하지 못했어요. 잠시 후 다시 시도해 주세요. (없다는 뜻이 아니에요)")
+    else:
+        st.error("조건을 해석하지 못했어요. 표현을 바꿔 다시 시도해 주세요.")
+
+
+def render_explore() -> None:
+    """ 조건 기반 모델 탐색. 저장된 모델 중에서 메타데이터로 확인할 수 있는 조건만 찾는다 """
+    st.caption("저장된 모델 중에서 라이선스·작업 종류·라이브러리·지원 언어·기반 모델 조건으로 찾아요.")
+    cols = st.columns(len(EXPLORE_EXAMPLES))
+    for i, example in enumerate(EXPLORE_EXAMPLES):
+        cols[i].button(example, key=f"explore_example_{i}", on_click=submit_explore_example, args=(example,),
+                       use_container_width=True)
+    with st.form("explore_form"):
+        condition = st.text_input("찾는 조건", key="explore_condition", placeholder="예: MIT 라이선스인 음성 인식 모델")
+        submitted = st.form_submit_button("🔎 찾기", type="primary")
+    if (submitted or st.session_state.pop("explore_pending", False)) and condition.strip():
+        st.session_state.pop("explore_result", None)   # 새 요청: 실패해도 이전 조건의 결과가 남지 않게
+        with st.status("조건을 해석하고 저장된 모델에서 찾는 중…", expanded=False) as status:
+            try:
+                result = find_models(condition.strip())
+                status.update(label=EXPLORE_STATUS_LABELS[result["status"]],
+                              state="error" if result["status"] == "failed" else "complete")
+                st.session_state.explore_result = result
+            except Exception:
+                status.update(label="찾는 중 오류가 났습니다", state="error")
+                st.error("찾는 중 오류가 났습니다. 잠시 후 다시 시도해 주세요.")   # 예외 내용은 보이지 않는다
+                return
+    saved = st.session_state.get("explore_result")
+    if saved and saved["condition"] == condition.strip():
+        render_explore_result(saved)
+
+
 def render_compare(model_options: list[str]) -> None:
     """ 두 모델 비교표. 결과는 마지막 1건만 보관하고, 지금 고른 쌍의 결과일 때만 보여 준다 """
     if len(model_options) < 2:
@@ -231,7 +320,9 @@ with st.sidebar:
 # ---------- 본문 ----------
 st.title("🤗 오픈소스 AI 모델 검색기")
 st.caption("Hugging Face 모델의 라이선스·지원 언어·용도·차이를 물어보세요. 답변마다 근거 문서를 함께 보여 드립니다.")
-mode = st.segmented_control("모드", [MODE_QA, MODE_COMPARE], default=MODE_QA, required=True, key="mode",
+# 처음 값은 default가 아니라 세션 상태로: 탐색 카드 버튼(start_chat)이 mode를 바꾸므로 둘을 함께 쓰면 Streamlit이 경고한다
+st.session_state.setdefault("mode", MODE_QA)
+mode = st.segmented_control("모드", [MODE_QA, MODE_COMPARE, MODE_EXPLORE], required=True, key="mode",
                             label_visibility="collapsed")
 
 # 색인 0건 안내. 모델 이름이 있는 질문은 외부 수집으로 답할 수 있어 채팅은 막지 않는다
@@ -246,12 +337,14 @@ if index_empty:
 
 # 직접 입력과 예시 버튼을 한 경로로: 예시는 pop으로 한 번만 쓰여 rerun·오류 뒤 다시 보내지 않는다
 # 예시를 먼저 꺼내 둔다 → 직접 입력이 함께 들어와도 예시가 남아 다음에 다시 보내지지 않음. 직접 입력이 우선
-# 비교 모드로 바꾸면 남은 예시 질문은 버린다 (모드를 바꾼 뒤 질문이 늦게 나가는 혼동 방지)
+# 비교·탐색 모드로 바꾸면 남은 예시 질문은 버린다 (모드를 바꾼 뒤 질문이 늦게 나가는 혼동 방지)
 pending = st.session_state.pop("pending_question", None)
 
 if mode == MODE_COMPARE:
-    # 비교 모드에는 채팅 입력을 그리지 않는다 (입력이 질의응답 대화로 들어가는 혼동 방지)
+    # 비교·탐색 모드에는 채팅 입력을 그리지 않는다 (입력이 질의응답 대화로 들어가는 혼동 방지)
     render_compare([m for m in model_options if m is not None])
+elif mode == MODE_EXPLORE:
+    render_explore()
 else:
     st.markdown(f"**지금 대화:** `{selected}`" if selected else "**지금 대화:** 전체 (질문에서 모델 이름을 찾아 답해요)")
     question = st.chat_input("Hugging Face 모델에 대해 물어보세요.") or pending

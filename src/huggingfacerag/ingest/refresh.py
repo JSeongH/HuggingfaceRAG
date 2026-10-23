@@ -5,7 +5,7 @@ from huggingface_hub import HfApi
 from huggingfacerag.ingest.indexer import index_document
 from huggingfacerag.ingest.loaders import fetch_model_card, raw_path, save_raw
 from huggingfacerag.rag import cache
-from huggingfacerag.store.vectordb import get_collection
+from huggingfacerag.store.vectordb import get_collection, get_metadata_collection
 
 
 def raw_sha(model_id: str) -> str | None:
@@ -17,13 +17,16 @@ def raw_sha(model_id: str) -> str | None:
 
 
 def is_current(model_id: str, sha: str) -> bool:
-    """ 갱신 완료 = ① 그 모델의 모든 조각이 이 sha ② 요약 조각이 있음 ③ raw 원본도 이 sha.
-        잔여 조각 삭제·raw 저장 중 어디서 실패해도 셋 중 하나가 어긋나 다음 실행에서 재시도된다. """
+    """ 갱신 완료 = ① 그 모델의 모든 조각이 이 sha ② 요약 조각이 있음 ③ 항목 메타데이터 문서도 이 sha(8-6) ④ raw 원본도 이 sha.
+        잔여 조각 삭제·메타데이터·raw 저장 중 어디서 실패해도 넷 중 하나가 어긋나 다음 실행에서 재시도된다. """
     got = get_collection().get(where={"model_id": model_id}, include=["metadatas"])
     if f"{model_id}::summary" not in got["ids"]:
         return False
     if any(meta.get("sha") != sha for meta in got["metadatas"]):
         return False   # 옛 조각(옛 sha 또는 sha 없음)이 남아 있음
+    metadata = get_metadata_collection().get(ids=[model_id], include=["metadatas"])["metadatas"]
+    if not metadata or metadata[0].get("sha") != sha:
+        return False
     return raw_sha(model_id) == sha
 
 

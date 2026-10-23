@@ -307,3 +307,55 @@ AGENTS.md "협업 모드" 절차의 기록. 단계마다 회차별로 남긴다.
 ### 회차 5 — 회차 4 반영 diff + 결과 검토 · 판정: APPROVE (Codex)
 - 상·중 추가 지적 없음. `SENTENCE`가 인용을 해당 문장에 붙이고 다음 문장을 분리(사례 15~17), 블록 밖 표 모양 줄은 통째로 남겨 `verify`가 제거(18·19), 실제 비교 판정 강화 확인. verify_experiment 2건은 기존 검증 한계로 회귀 아님
 - README(비교 흐름·검증 스크립트·한계)·PROGRESS(8-5) 갱신 후 커밋
+
+## 14. 8-6 메타데이터 컬렉션 + 조건 기반 모델 탐색
+
+- 사전 실험(Claude, `scripts/explore_experiment.py`, 임베딩만): 요약 조각 벡터 검색 상위 N개에 정답(raw card_data 규칙)이 몇 개 들어오나 — apache-2.0 텍스트 생성 20개: 10개 후보 9 / 20개 15 / 30개 20, "이미지와 텍스트를 함께 입력" 5개: 40개 후보에서도 4. 영어 메타데이터 문구로 바꾸면 이미지 조건 5/5지만 조합 조건은 18/20으로 떨어짐, 합집합도 약 30개 후보에서 16/20 → "조건에 맞는 전부"는 벡터 검색이 아니라 메타데이터 필터의 일. 조각 메타데이터에 license·pipeline_tag가 없어 메타데이터 컬렉션을 먼저 만들기로 함 (추가만, 기존 데이터 변경 없음)
+
+### 회차 1 — 초안 검토 · 판정: REQUEST_CHANGES (Codex)
+| 심각도 | 지적 | 반영 (v2) |
+|---|---|---|
+| 상 | 조각 저장 후 메타데이터 저장 실패 시 `is_indexed`가 요약 조각만 봐 다시 수집 안 함 | `is_indexed` = 요약 조각 + 메타데이터 문서 + 두 sha 일치. 실패 주입 → 재수집 복구 검증 |
+| 상 | 목록에 없는 값을 버리면 조건이 완화됨, 같은 필드 AND·부정 표현 불가, 재확인은 완화된 필터만 봄 | 목록에 없는 값도 유지(0개가 정답), op any/all/none, 필드가 아닌 조건은 unsupported → 결과 없음 |
+| 상 | 필터 밖 조건("가벼운")은 인용·숫자 검사로 의미 검증 불가 | 메타데이터 필드로 확인할 수 있는 조건만 지원, 그 밖은 확인 불가 안내. 충족 판정은 코드가 |
+| 중 | 갱신 중 sha 불일치 모델이 탐색에 노출 | 두 컬렉션 sha가 다르면 후보에서 제외·수 표시, 실패 주입 검증 |
+| 중 | 목록형 필드의 `$in` 의미 불명확 | 모든 필드를 값 목록으로 정규화, 판정은 Python에서 같은 규칙, 누락 값은 any/all/none 모두 불통과 |
+| 중 | 정밀도 100%만 보면 늘 빈 결과도 통과 | 정답 있는 조건은 비어 있지 않아야, 부정·AND·목록 밖 값·확인 불가 사례, 색인 확인은 id 집합·sha·필드 값 |
+| 중 | 실패·잘림·미확인을 "없음"과 구분 | 상태 ok/none/unsupported/too_many/failed, 새 요청 시 이전 결과 지움 |
+| 하 | 실험 스크립트 최상위 실행·상수 | main 가드, config로 |
+
+### 회차 2 — 초안 v2 검토 · 판정: REQUEST_CHANGES (Codex)
+| 심각도 | 지적 | 반영 (v3) |
+|---|---|---|
+| 상 | LLM이 추출에서 조건 일부를 빼고 unsupported도 비우면 그대로 통과 | 해석 확인 단계(CHECK_PROMPT): 코드가 추출 조건을 한국어 문장으로 다시 쓰고 원문과 비교해 빠진·뜻이 다른 부분이 있으면 unsupported. 화면에 해석을 항상 표시. LLM 검사라 "줄이지만 보장하지 않음"으로 기록. 누락·부정 반전·빈 조건 주입 테스트 |
+| 상 | 모델이 조건을 만족해도 LLM 이유 문장은 근거 없는 주장일 수 있음 | 이유는 코드가 확인한 필드 값으로 만들고, 선별 LLM은 번호만 반환. 최종 = LLM 선별 ∩ 코드 판정 |
+| 중 | 후보는 있는데 LLM 결과가 비거나 전부 탈락한 상태 없음 | `unverified` 상태 추가, none은 코드 판정 0개일 때만(확인 못 한 모델 수 함께) |
+| 중 | 상한과 "비어 있지 않아야" 테스트 충돌 | 정답 수 ≤ 상한이면 ok, 초과면 too_many·결과 없음으로 판정 |
+
+### 회차 3 — 초안 v3 검토 · 판정: APPROVE (Codex)
+- 회차 2 네 건 해결 확인. [하·권고] 상한 경계는 가짜 후보(상한과 같은 수·하나 많은 수)로도 검증 → 구현에 반영
+
+### 구현 + 확인 (Claude)
+- 메타데이터 컬렉션: `config.METADATA_COLLECTION_NAME`, `vectordb.get_metadata_collection()`, `schema.ModelMetadata`·`METADATA_FILTER_FIELDS`, `chunker.field_values`(목록 정규화·소문자)·`build_metadata_record`(요약 문장 + 언어 코드 문장), `indexer.index_metadata`(index_document가 조각 뒤에 호출), `collector.is_indexed`(요약 조각 + 메타데이터 + sha 일치), `refresh.is_current` 4번째 조건, `scripts/index_metadata.py`(raw 96개, 2회 실행 모두 96개·실패 0), `check_metadata.py`에 id 집합·sha·필드 값 대조 추가 → 문제 0
+- 탐색: `rag/explore.py` — FILTER_PROMPT(해석) → CHECK_PROMPT(해석 확인) → 코드 판정(any/all/none, 누락 값 불통과, 갱신 미완료 제외) → 상한 → 선별(SELECT_PROMPT, 번호만) → 카드 이유는 코드가 만듦. 상태 ok/none/unverified/unsupported/too_many/failed
+- `EXPLORE_CANDIDATES = 20`: 실험(explore_experiment 2부, 2회) 후보 1·5·11·12·20·44개 모두 LLM 선별이 정답 100% 유지, 0.8~1.6초 → 정확도가 아니라 화면 카드 수 문제라 **정책값으로 사용자에게 확인**(2026-10-23, 20개 선택)
+- 구현 중 발견: 해석 확인 프롬프트가 처음엔 메타데이터 표기(automatic-speech-recognition)와 한국어(음성 인식)를 다른 뜻으로 봐 올바른 해석 6/11을 거절(오탐) → 프롬프트에 "표기가 달라도 같은 것을 가리키면 같은 뜻" + 표기 예시, 값이 하나면 "~이다"로 문장을 바꿈 → 오탐 0. 예시에 맞춘 것이 아닌지 예시에 없는 표현 3개(라이브러리·기반 모델·일본어)와 주입 2개(모두→하나라도, 조건 누락)를 추가해 확인
+- 화면: 모드 "🔎 조건으로 찾기", 예시 3개(결과 20개 이하 조건으로), 해석 표시·카드(이유·출처)·"이 모델에 질문하기" → 질의응답 + selected_model. `mode`의 처음 값을 default 대신 세션 상태로(카드 버튼이 mode를 바꿀 때 Streamlit 경고)
+- 확인 결과
+  - explore_check: 규칙 R1~R14 + 수집 복구 C1~C3 + 실제 탐색 14개(정답이 있는 10개 모두 정밀도 100%·재현율 100%, apache-2.0 44개 → too_many, GPL → none(정보 없음 5개 함께), "가벼운"·"날씨" → unsupported) + 해석 누락·반전 주입 5개 모두 잡음. 2·4회차 37/37, **3회차 C1 1건 실패**(2차 수집이 added 없음 — 그때는 실패 내용을 출력하지 않아 원인 미확인, 일시적인 임베딩 호출 실패로 추정) → 실패 내용 출력하도록 고치고 복구 확인만 3회 더 실행 모두 PASS
+  - 실제 화면(AppTest, 진짜 find_models): "MIT 라이선스가 아닌 음성 인식 모델" → 11개 카드, 카드 버튼 → 질의응답·그 모델
+  - 회귀: ui_check 27/27(탐색 26~30 추가), compare_check 27/27, graph_check 6/6, selected_model_check 4/4, refresh_experiment 10/10, check_metadata 문제 0(실험 뒤 남은 문서 없음), verify_experiment 1(기존 "총 5 million")
+  - 한계: 해석 확인도 LLM이라 누락을 줄이지만 보장하지 않음. 메타데이터로 확인할 수 없는 조건은 찾지 않음
+
+### 회차 4 — diff + 결과 검토 · 판정: REQUEST_CHANGES (Codex)
+| 심각도 | 지적 | 반영 |
+|---|---|---|
+| 중 | `none` 안내가 정보 없음(unknown)만 보고, 갱신 미완료(stale)만 있으면 "없다"고 단정 | unknown + stale > 0이면 "확인한 모델 중에는 없음, N개는 확인 못 해 단정할 수 없음". ui_check 29b(stale 2·unknown 0) |
+| 중 | C2는 실험 모델의 raw가 없어 메타데이터 sha 검사를 지워도 통과 | C2를 따로: 실제 저장 모델로 정상 True 확인 → 메타데이터 컬렉션만 가짜로(sha 다름·없음) False → 되돌리면 True. DB에 쓰지 않음 |
+| 중 | explore_check가 import만으로 실제 DB 변경·LLM 호출·종료 | `main()` + `if __name__ == "__main__":` (import 부작용 없음 확인) |
+| 하 | ui_check 가짜 출처 URL 하드코딩 | `config.HF_BASE_URL`로 (기존 2곳 포함 3곳) |
+- 반영 후: explore_check 37/37(2회 연속, C1 2차 수집 내용 출력 — 둘 다 정상 복구), ui_check 28/28, check_metadata 문제 0. 회차 3의 C1 실패 원인은 그때 출력이 없어 **확인하지 못함**(추정만 남김)
+
+### 회차 5 — 회차 4 반영 diff + 결과 검토 · 판정: APPROVE (Codex)
+- 4건 해결 확인(none 안내 unknown+stale, C2가 메타데이터 sha 검사를 실제로 시험, main 가드, URL). 기존 숫자 검증 오탐 1건·회차 3 C1 원인 미확인은 남지만 커밋 차단 사유 아님. (첫 요청은 Codex 쪽 "model is at capacity"로 실패해 다시 요청)
+- README(컬렉션 표·화면·검증 스크립트·한계)·PROGRESS(8-6·결정 기록·배운 것) 갱신 후 커밋

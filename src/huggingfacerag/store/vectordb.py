@@ -22,3 +22,12 @@ def get_cache_collection():
         name=config.CACHE_COLLECTION_NAME,
         configuration={"hnsw": {"space": "cosine"}}
     )
+
+@lru_cache
+def get_metadata_collection():
+    """ 항목 메타데이터 컬렉션(8-6). 모델 1개 = 문서 1개, id = model_id """
+    client = chromadb.PersistentClient(path=str(config.VECTORDB_DIR))
+    return client.get_or_create_collection(
+        name=config.METADATA_COLLECTION_NAME,
+        configuration={"hnsw": {"space": "cosine"}}
+    )

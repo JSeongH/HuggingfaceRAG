@@ -1,6 +1,6 @@
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from huggingfacerag import config
-from huggingfacerag.schema import DOCUMENT_ONLY_FIELDS, ChunkMetadata, ModelDocument
+from huggingfacerag.schema import DOCUMENT_ONLY_FIELDS, METADATA_FILTER_FIELDS, ChunkMetadata, ModelDocument, ModelMetadata
 
 
 
@@ -54,3 +54,26 @@ def build_summary_text(doc: dict) -> str:
         sentences.append(f"{model} supports {len(languages)} languages. {model}는 {len(languages)}개 언어를 지원한다.")
 
     return "\n".join(sentences)
+
+def field_values(card_data: dict, key: str) -> list[str]:
+    """ card_data 값을 목록으로 정규화 (문자열 → [문자열], 없음 → []). 비교는 소문자·앞뒤 공백 제거 """
+    value = card_data.get(key)
+    if not value:
+        return []
+    if not isinstance(value, list):
+        value = [value]
+    return [str(v).strip().lower() for v in value if str(v).strip()]
+
+
+def build_metadata_record(doc: ModelDocument) -> dict:
+    """ 항목 메타데이터 컬렉션(8-6)에 넣을 문서 1개: {"id", "text", "metadata"}.
+        텍스트 = 요약 조각 문장 + 언어 코드 문장(요약 조각은 언어 개수만 적어서). 메타데이터 = 출처 필드 + 필터 필드 """
+    base = {k: v for k, v in doc.items() if k not in DOCUMENT_ONLY_FIELDS}
+    filters = {field: "|".join(field_values(doc["card_data"], key)) for field, key in METADATA_FILTER_FIELDS.items()}
+    text = build_summary_text(doc)
+    if filters["languages"]:
+        model = doc["model_id"]
+        codes = ", ".join(filters["languages"].split("|"))
+        text += f"\n{model} supports languages: {codes}. {model}의 지원 언어 코드: {codes}."
+    metadata: ModelMetadata = {**base, **filters}
+    return {"id": doc["model_id"], "text": text, "metadata": metadata}

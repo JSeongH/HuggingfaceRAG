@@ -18,7 +18,8 @@ uv run python scripts/check_setup.py           # 설정·채팅·임베딩 연�
 
 # 데이터 준비 (처음 한 번)
 uv run python scripts/collect.py               # HF_ORG(openai) 모델 카드 수집 → data/raw/*.json
-uv run python scripts/index_raw.py             # 조각으로 나눠 임베딩 → data/vectordb (model_documents)
+uv run python scripts/index_raw.py             # 조각으로 나눠 임베딩 → data/vectordb (model_documents + model_metadata)
+uv run python scripts/index_metadata.py        # (8-6 이전 자료만) raw로 항목 메타데이터 컬렉션 채우기, HF 호출 없음
 uv run python scripts/refresh_models.py        # 바뀐 모델만 다시 받기 (HF sha 비교)
 uv run python scripts/check_metadata.py        # 저장 자료가 schema.py 정의와 맞는지 확인 (읽기 전용)
 
@@ -68,7 +69,8 @@ LangGraph 구조 확인: `uv run python scripts/show_graph.py` (노드: `retriev
 |---|---|---|
 | `data/raw/*.json` | 모델 카드 1개 (`ModelDocument`) | `model_id` · `title` · `source_url` · `source_type` · `fetched_at` · `sha` · `card_data` · `text` |
 | 컬렉션 `model_documents` | 근거 조각 (`ChunkMetadata`) | 위 필드(본문·YAML 제외) + `chunk_index` · `chunk_type`(`summary`=모델 메타데이터 요약 / `body`=카드 본문) |
-| 컬렉션 `answer_cache` | 답변 캐시 (`CacheMetadata`) | `model_key` · `source_models` · `answer` · `sources` · `created_at` |
+| 컬렉션 `model_metadata` | 항목 메타데이터, 모델 1개 = 문서 1개 (`ModelMetadata`) | 출처 필드 + 필터 필드 `license` · `pipeline_tag` · `library_name` · `languages` · `base_model`(값 목록을 소문자로 정규화해 `\|`로 이음). 텍스트 = 요약 문장 + 언어 코드 |
+| 컬렉션 `answer_cache` | 답변 캐시 (`CacheMetadata`) | `model_key` · `mode`(qa/compare) · `source_models` · `answer` · `sources` · `created_at` |
 
 - 조각 id: `{model_id}::{순번}`, 요약 조각은 `{model_id}::summary` → 다시 색인해도 덮어쓰기만 일어남
 - 모델 메타데이터 1건의 색인 텍스트(요약 조각): `card_data`의 license·pipeline_tag·library_name·base_model·datasets·tags·지원 언어 수를 영어+한국어 문장으로
@@ -96,7 +98,8 @@ LangGraph 구조 확인: `uv run python scripts/show_graph.py` (노드: `retriev
 ## 6. 화면 기능
 
 - 사이드바 **질문할 모델** 선택: 모델을 고르면 질문에 모델 이름이 없어도 그 모델 카드로 답하고, 대화 기록이 모델별로 따로 남습니다("🔍 전체에서 찾기"는 질문 속 모델 이름으로 찾음)
-- 모드 전환 **💬 질의응답 / 🆚 모델 비교**: 비교 모드에서 모델 A·B를 고르고 "비교하기" → 비교표·출처·라이선스 원문 확인 안내 (같은 모델 둘이면 버튼 비활성, 채팅 입력 없음)
+- 모드 전환 **💬 질의응답 / 🆚 모델 비교 / 🔎 조건으로 찾기**: 비교 모드에서 모델 A·B를 고르고 "비교하기" → 비교표·출처·라이선스 원문 확인 안내 (같은 모델 둘이면 버튼 비활성, 채팅 입력 없음)
+- 조건으로 찾기: 조건 입력(또는 예시) → "이렇게 이해했어요"(해석) → 모델 카드(이유·출처) → **💬 이 모델에 질문하기**로 그 모델 대화. 결과가 `EXPLORE_CANDIDATES`(20)개를 넘으면 조건을 좁혀 달라고 안내, 확인할 수 없는 조건·없음·확인 실패를 구분해 안내
 - 예시 질문 버튼, 지식 현황(모델·캐시·근거 조각 수), 사용 모델 표시, 지금 대화만 지우기
 - 답변마다 **📚 출처** 상자(인용 번호·제목·링크·출처 유형), 배지: ⚡ 이전 답변 재사용 · 🔎 외부 수집·저장 · 🔍 근거 미확인 문장·칸 제외 · ⏱ 응답 시간
 
@@ -105,7 +108,8 @@ LangGraph 구조 확인: `uv run python scripts/show_graph.py` (노드: `retriev
 | 스크립트 | 확인 내용 | 최근 결과 |
 |---|---|---|
 | `scripts/graph_check.py` | LangGraph 노드 실행 순서(정상·캐시·거절·옛 캐시), 출처 유형 | 6/6 |
-| `scripts/ui_check.py` | 화면 동작(예시 1회 소비, 오류 시 기록 없음, 모델별 대화, 출처 유형, 키 누락·초기화 실패·색인 0건 안내, 진행 상태 4경로, 비교 모드) | 22/22 |
+| `scripts/ui_check.py` | 화면 동작(예시 1회 소비, 오류 시 기록 없음, 모델별 대화, 출처 유형, 키 누락·초기화 실패·색인 0건 안내, 진행 상태 4경로, 비교 모드, 조건 탐색 모드) | 28/28 |
+| `scripts/explore_check.py` | 조건 탐색: 판정·해석·선별·상태 규칙 14개(가짜 LLM), 메타데이터 저장 실패 → 재수집 복구, refresh 메타데이터 sha 조건, 실제 탐색 14개(정답 있는 10개 정밀도·재현율 100%, 상한 초과·없음·확인 불가), 해석 누락·반전 주입 5개 | 37/37 (2회 연속) |
 | `scripts/compare_check.py` | 비교표: 표·문장 검증 규칙 19개(칸 검사·머리행·단독 표 줄·인용 빌려 쓰기 등) + 실제 비교 3쌍(정해진 6행·칸 근거·두 모델 출처), 역순 쌍 캐시, 요약 없으면 거절, 캐시 모드 분리 | 27/27 (2회 연속) |
 | `scripts/selected_model_check.py` | 모델 선택 답변(캐시 분리, 요약 없으면 거절, 검색 0개 + 요약) | 4/4 |
 | `scripts/refresh_experiment.py` | 재수집 실패 주입(잔여 조각·raw 손상·삭제 실패 등) | 10/10 |
@@ -120,4 +124,5 @@ LangGraph 구조 확인: `uv run python scripts/show_graph.py` (노드: `retriev
 - 질의응답 화면의 비교 질문은 TOP_K 5개를 두 모델이 나눠 써 한쪽 근거가 적을 수 있음 → 🆚 모델 비교 모드를 쓰면 모델마다 따로 모음
 - 요약 조각이 지원 언어를 "N개 언어"로만 적어(card_data의 language 개수) 비교표에도 개수만 나옴 (예: Qwen2.5-7B는 카드 메타데이터에 `en`만 있어 "1개 언어"). 언어 코드까지 적으려면 요약 조각 형식을 바꾸고 재색인해야 함
 - 근거 검증은 규칙 검사라, 모델이 출처 숫자로 계산한 값(합계 등)은 맞더라도 "출처에 없는 숫자"로 보고 그 문장을 뺀다
-- 위 대조표의 미충족·부분 항목 (컬렉션 분리, 후보 선별 프롬프트, 조건 탐색)
+- 두 컬렉션(항목 메타데이터·모델 카드)의 검색 결과를 하나로 병합하지 않고, 외부 수집 후보를 LLM으로 선별하는 단계가 없음
+- 조건 탐색은 메타데이터 필드(라이선스·작업 종류·라이브러리·지원 언어·기반 모델)로 확인할 수 있는 조건만 찾는다. "가벼운", "성능 좋은"은 안내만 함. 해석 확인도 LLM이라 조건 누락을 줄이지만 보장하지는 않음(그래서 해석을 화면에 항상 보여 줌)

@@ -24,7 +24,7 @@ def fake_answer(question: str, model_id: str | None = None) -> dict:
     calls.append((question, model_id))
     return {"answer": f"{question}에 대한 답입니다[1].", "cached": False, "removed": 1,
             "collected": {"added": ["x/y"], "skipped": [], "failed": {}},
-            "sources": [{"nos": [1], "title": "openai/gpt-oss-20b", "url": "https://huggingface.co/openai/gpt-oss-20b", "model_id": "openai/gpt-oss-20b",
+            "sources": [{"nos": [1], "title": "openai/gpt-oss-20b", "url": f"{config.HF_BASE_URL}openai/gpt-oss-20b", "model_id": "openai/gpt-oss-20b",
                          "kinds": ["모델 메타데이터", "모델 카드"]}]}
 
 
@@ -221,7 +221,7 @@ def fake_compare(a: str, b: str) -> dict:
     pair = sorted([a, b])
     return {"answer": f"| 항목 | {pair[0]} | {pair[1]} |\n|---|---|---|\n| 라이선스 | apache-2.0 [1] | 확인되지 않음 |",
             "cached": False, "removed": 1, "collected": None,
-            "sources": [{"nos": [1], "title": pair[0], "url": f"https://huggingface.co/{pair[0]}", "model_id": pair[0],
+            "sources": [{"nos": [1], "title": pair[0], "url": f"{config.HF_BASE_URL}{pair[0]}", "model_id": pair[0],
                          "kinds": ["모델 메타데이터"]}]}
 
 
@@ -275,6 +275,78 @@ check("25 비교 실패 → 오류 상태·고정 문구·내부 내용 없음",
       [(s.label, s.state) for s in at.status] == [("비교 중 오류가 났습니다", "error")]
       and errors == ["비교 중 오류가 났습니다. 잠시 후 다시 시도해 주세요."] and not at.exception, f"{errors}")
 generator.compare_models = real_compare
+
+# 26~29. 조건으로 찾기 모드. find_models를 가짜로 바꾼다
+import huggingfacerag.rag.explore as explore
+MODE_EXPLORE = "🔎 조건으로 찾기"
+real_find = explore.find_models
+explore_calls = []
+
+
+def fake_find(status: str):
+    def find(condition: str) -> dict:
+        explore_calls.append(condition)
+        models = [{"model_id": MODEL_B, "title": MODEL_B, "url": f"{config.HF_BASE_URL}{MODEL_B}",
+                   "reason": "라이선스: apache-2.0 [1]", "kinds": ["모델 메타데이터"]}] if status == "ok" else []
+        return {"condition": condition, "status": status, "conditions": [], "described": ["라이선스가 apache-2.0이다"],
+                "unsupported": ["가벼운"] if status == "unsupported" else [], "matched": 1 if status == "ok" else 30,
+                "unknown": 0, "stale": 0, "not_selected": 0, "models": models}
+    return find
+
+
+def explore_app(find) -> AppTest:
+    explore.find_models = find
+    explore_calls.clear()
+    at = new_app()
+    at.session_state["pending_question"] = "남아 있던 예시"
+    at.button_group(key="mode").set_value(MODE_EXPLORE).run()
+    return at
+
+
+def search(at: AppTest, condition: str) -> AppTest:
+    at.text_input(key="explore_condition").set_value(condition)
+    return at.button(key=[b.key for b in at.button if "찾기" in b.label and "explore_example" not in (b.key or "")][0]).click().run()
+
+
+at = explore_app(fake_find("ok"))
+check("26 탐색 모드: 채팅 입력 없음·예시 3개·남은 예시 질문 버림·answer 호출 없음",
+      len(at.chat_input) == 0 and len([b for b in at.button if (b.key or "").startswith("explore_example_")]) == 3
+      and "pending_question" not in at.session_state and not calls and not at.exception)
+
+at = search(at, "apache-2.0 라이선스 모델")
+understood = any("이렇게 이해했어요" in c.value for c in at.caption)
+card = any(MODEL_B in m.value for m in at.markdown) and any("라이선스: apache-2.0 [1]" in c.value for c in at.caption)
+source = any("모델 메타데이터" in m.value and config.HF_BASE_URL in m.value for m in at.markdown)
+check("27 찾기 → 해석 표시·카드(이유·출처)·완료 상태", explore_calls == ["apache-2.0 라이선스 모델"] and understood and card and source
+      and [(s.label, s.state) for s in at.status] == [("조건에 맞는 모델을 찾았어요", "complete")], f"{explore_calls}")
+
+at.button(key="explore_ask_0").click().run()
+check("28 카드의 '이 모델에 질문하기' → 질의응답 모드·그 모델 선택·채팅 입력",
+      at.session_state["mode"] == "💬 질의응답" and at.session_state["selected_model"] == MODEL_B and len(at.chat_input) == 1)
+
+shown = {}
+for status, expect in [("unsupported", "확인할 수 없는 조건"), ("too_many", "조건을 더 좁혀"), ("none", "저장 모델이 없어요"),
+                       ("unverified", "확인하지 못했어요"), ("failed", "해석하지 못했어요")]:
+    at = search(explore_app(fake_find(status)), "조건")
+    texts = [e.value for e in at.warning] + [e.value for e in at.info] + [e.value for e in at.error]
+    shown[status] = any(expect in t for t in texts) and not any(MODEL_B in m.value for m in at.markdown)
+check("29 상태별 안내 문구·카드 없음", all(shown.values()), f"{shown}")
+
+# 29b. none인데 갱신 미완료로 뺀 모델만 있으면(정보 없음 0) "없다"고 단정하지 않음 (Codex 회차 4)
+def stale_none(condition: str) -> dict:
+    return {**fake_find("none")(condition), "unknown": 0, "stale": 2}
+at = search(explore_app(stale_none), "조건")
+infos = [e.value for e in at.info]
+check("29b none + 갱신 미완료만 → 단정하지 않는 문구", any("단정할 수는 없어요" in t and "2개" in t for t in infos), f"{infos}")
+
+# 30. 성공 뒤 새 조건이 실패하면 이전 카드가 남지 않음, 예외 내용은 화면에 없음
+at = search(explore_app(fake_find("ok")), "첫 조건")
+explore.find_models = lambda condition: (_ for _ in ()).throw(RuntimeError("주입된 탐색 실패"))
+at = search(at, "두 번째 조건")
+check("30 새 요청 실패 → 이전 카드 없음·오류 상태·고정 문구",
+      not any(MODEL_B in m.value for m in at.markdown) and [(s.label, s.state) for s in at.status] == [("찾는 중 오류가 났습니다", "error")]
+      and [e.value for e in at.error] == ["찾는 중 오류가 났습니다. 잠시 후 다시 시도해 주세요."])
+explore.find_models = real_find
 
 generator.answer, collector.indexed_model_ids = real_answer, real_ids
 print(f"\n결과: {sum(results)}/{len(results)} PASS")

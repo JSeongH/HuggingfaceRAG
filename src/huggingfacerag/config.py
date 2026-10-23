@@ -51,6 +51,16 @@ CHUNK_OVERLAP = CHUNK_SIZE // 10
 COLLECTION_NAME = "model_documents"
 # 5단계 답변 캐시. 근거 문서(model_documents)와 섞이지 않게 따로 둔다
 CACHE_COLLECTION_NAME = "answer_cache"
+# 8-6 항목 메타데이터 컬렉션: 모델 1개 = 문서 1개, license·작업 종류 등을 필드로 (조건 탐색 필터용)
+METADATA_COLLECTION_NAME = "model_metadata"
+
+# ---------- Explore (조건 기반 탐색, 8-6 ) ----------
+# 실험(scripts/explore_experiment.py 1부)에서 비교한 벡터 검색 후보 수. 벡터 검색은 판정에 쓰지 않는다(기록용)
+EXPLORE_RECALL_COUNTS = [10, 20, 30, 40]
+# 코드 판정을 통과한 모델이 이보다 많으면 선별·표시하지 않고 "조건을 좁혀 달라"고 안내 (too_many)
+# 실험(2부, 2회): 후보 1·5·11·12·20·44개 모두 LLM 선별이 정답을 100% 남김, 0.8~1.6초 → 정확도 문제가 아님
+# 화면 카드 수로 정한 정책값(2026-10-23 사용자 결정): 20개 = 2열 카드 10줄
+EXPLORE_CANDIDATES = 20
 
 # ---------- Retrieval ----------
 # large 기준 질문 12개 (1등 거리, scripts/check_models.py):

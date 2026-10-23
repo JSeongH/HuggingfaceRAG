@@ -10,7 +10,9 @@ from collections import defaultdict
 import chromadb
 
 from huggingfacerag import config
-from huggingfacerag.schema import CacheMetadata, ChunkMetadata, ModelDocument, missing_fields
+from huggingfacerag.ingest.chunker import field_values
+from huggingfacerag.schema import (METADATA_FILTER_FIELDS, CacheMetadata, ChunkMetadata, ModelDocument, ModelMetadata,
+                                   missing_fields)
 
 problems = []
 
@@ -72,14 +74,41 @@ sha_mismatch = [m for m in indexed & set(raw_sha)
 for model_id in sorted(sha_mismatch):
     report("sha", model_id, f"raw {raw_sha[model_id][:8]} ↔ 조각 {sorted(str(s)[:8] for s in chunk_shas[model_id])}")
 
-# 4. 답변 캐시 (answer_cache)
+# 4. 항목 메타데이터 (model_metadata, 8-6): 모델 id 집합 == raw, sha == raw, 필터 필드 값 == raw card_data 정규화 값
+raw_docs = {}
+for path in sorted(config.RAW_DIR.glob("*.json")):
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        raw_docs[doc["model_id"]] = doc
+    except (ValueError, KeyError):
+        pass   # 1번에서 이미 보고함
+metadata_got = (client.get_collection(config.METADATA_COLLECTION_NAME).get(include=["metadatas"])
+                if config.METADATA_COLLECTION_NAME in existing else {"ids": [], "metadatas": []})
+if config.METADATA_COLLECTION_NAME not in existing:
+    report("metadata", config.METADATA_COLLECTION_NAME, "컬렉션 없음 (scripts/index_metadata.py로 채우기)")
+for model_id in sorted(set(raw_docs) - set(metadata_got["ids"])):
+    report("metadata", model_id, "raw는 있는데 메타데이터 문서가 없음")
+for model_id, meta in zip(metadata_got["ids"], metadata_got["metadatas"]):
+    if model_id not in raw_docs:
+        report("metadata", model_id, "메타데이터 문서는 있는데 raw가 없음")
+        continue
+    if missing := missing_fields(meta, ModelMetadata):
+        report("metadata", model_id, f"필드 없음 {missing}")
+    if meta.get("sha") != raw_docs[model_id].get("sha"):
+        report("metadata", model_id, "sha가 raw와 다름")
+    for field, key in METADATA_FILTER_FIELDS.items():
+        if meta.get(field) != "|".join(field_values(raw_docs[model_id]["card_data"], key)):
+            report("metadata", model_id, f"{field} 값이 raw card_data와 다름")
+
+# 5. 답변 캐시 (answer_cache)
 cache_got = cache_collection.get(include=["metadatas"]) if cache_collection else {"ids": [], "metadatas": []}
 for cache_id, meta in zip(cache_got["ids"], cache_got["metadatas"]):
     if missing := missing_fields(meta, CacheMetadata):
         report("cache", cache_id[:12], f"필드 없음 {missing}")
 
 with_sha = sum(1 for m in indexed if raw_sha.get(m) is not None and chunk_shas[m] == {raw_sha[m]})
-print(f"원본 {len(raw_sha)}개 · 조각 {len(got['ids'])}개(모델 {len(indexed)}개) · 캐시 {len(cache_got['ids'])}개")
+print(f"원본 {len(raw_sha)}개 · 조각 {len(got['ids'])}개(모델 {len(indexed)}개) · 항목 메타데이터 {len(metadata_got['ids'])}개 · "
+      f"캐시 {len(cache_got['ids'])}개")
 print(f"sha가 raw·조각 모두 기록되고 일치하는 모델: {with_sha}/{len(indexed)} (sha 없음 = 6-2 이전 자료, 재수집 대상)")
 print(f"\n문제 {len(problems)}개")
 for p in problems[:30]:
