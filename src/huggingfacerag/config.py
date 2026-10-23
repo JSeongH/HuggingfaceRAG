@@ -21,10 +21,18 @@ if not LLM_API_KEY:
     raise RuntimeError("LLM_API_KEY가 없습니다. .env 파일을 확인해주세요.")
 
 # ---------- Model ----------
-CHAT_MODEL = "gpt-5-nano"
-EMBEDDING_MODEL = "text-embedding-3-small"
-# 긴 답변의 경우 최대 32.2초 + 여유시간해서 1분
-CHAT_TIMEOUT = 60
+# 기존 gpt-5-nano는 추론 모델이며 temperature을 지원하지 않아 적합하지 않다고 판단
+# 추론 단계가 없는 gpt-4.1 설정
+# 임베딩 모델도 기존 small(1536차원) -> large(3072차원)로 업그레이드
+# 임베딩 모델을 바꾸면 컬렉션 삭제 후 재저장 + MAX_DISTANCE 재측정 필요 (차원이 고정됨)
+CHAT_MODEL = "gpt-4.1"
+CHAT_TEMPERATURE = 0
+EMBEDDING_MODEL = "text-embedding-3-large"
+# gpt-4.1 측정(measure_latency.py, 각 3회): 짧은 질문 0.7~2.2초, 긴 답변 3.5~4.0초
+# API 서버 지연으로 튈 때 최대 21.4초 → 여유 포함 30초
+CHAT_TIMEOUT = 30
+# large 측정: 보통 0.8~1.0초, API 서버 지연으로 튈 때 최대 18.9초 → 여유 포함 30초
+EMBEDDING_TIMEOUT = 30
 
 # ---------- HuggingFace ----------
 HF_ORG = "openai"
@@ -40,11 +48,16 @@ CHUNK_OVERLAP = CHUNK_SIZE // 10
 COLLECTION_NAME = "model_documents"
 
 # ---------- Retrieval ----------
-# 요약 조각 추가 후 질문 12개 실험 (1등 거리, scripts/search_experiment.py):
-#   답 있음 0.338~0.543 / 답 없음 0.579~0.905 → 틈이 0.036으로 좁음
-# 한국어 질문이 영어보다 멂 (라이선스: 영어 0.388, 한국어 0.472)
+# large 기준 질문 12개 (1등 거리, scripts/check_models.py):
+#   답 있음 0.300~0.565 / 답 없음 0.597~0.886
 # 잘못 통과(틀린 답 + 근거)가 놓침보다 나쁨. 놓친 질문은 4단계 외부 검색으로 넘어감
-#   → 답 없음 쪽 여유(0.079)를 남기는 0.50. 120b 파라미터 질문(0.543)은 놓침
+#   → 0.50: 답 있음 5/6 통과, 답 없음 쪽 여유 0.097 (small 때 0.079보다 넓음)
+# 놓치는 120b 파라미터 질문(0.565)은 1등이 safeguard-120b(다른 모델)라 통과시키면 오답
 MAX_DISTANCE = 0.50
 # 정답 조각이 모두 3등 안에 있었음. 조각당 최대 1000자라 많을수록 답변이 느려짐
 TOP_K = 5
+
+# ---------- External Search ----------
+# 4-1 실험: 4~5등은 양자화(AWQ, NVFP4)·파생 모델이나 다른 용도 모델(safety-checker)
+#   → 근거 가치가 낮고 후보마다 수집 시간이 늘어남
+EXTERNAL_SEARCH_LIMIT = 3

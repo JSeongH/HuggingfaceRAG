@@ -14,6 +14,7 @@ QUESTIONS = [
     "deepseek와 비교해서 whisper는 어떤 장점이 있어?",
     # ⭐ 라이선스 질문
     "gpt-oss-20b의 라이선스는 뭐야?",
+    "gpt-oss-20b와 gpt-oss-120b의 차이를 알려줘.",
 ]
 
 for q in QUESTIONS:
@@ -24,4 +25,5 @@ for q in QUESTIONS:
     print(f"\n[질문] {q}  ({elapsed:.1f}초)")
     print(result["answer"])
     for s in result["sources"]:
-        print(f"   [{s['no']}] {s['title']}  {s['url']}")
+        nos = "".join(f"[{n}]" for n in s["nos"])
+        print(f"   {nos} {s['title']}  {s['url']}")
