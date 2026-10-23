@@ -11,7 +11,7 @@ SYSTEM_PROMPT = """
 
 [rules]
 1. 반드시 아래 [문서]에 있는 내용으로만 답하고 너의 사전 지식을 쓰면 안돼.
-2. 문장마다 근거 문서 번호를 [1], [2]처럼 붙여줘.
+2. 문장마다 근거 문서 번호를 붙여줘. 근거가 여러 개면 [1][2]처럼 번호마다 대괄호를 따로 써줘.
 3. 질문의 일부가 문서에 없으면, 그 부분은 "제공된 문서에 없습니다."라고 답해줘.
 4. 한국어로 답변해줘.
 """
@@ -30,7 +30,10 @@ def build_context(hits: list[dict]) -> str:
 
 def cited_sources(text: str, hits: list[dict]) -> list[dict]:
     """ 답변이 인용한 번호의 출처만 남기고, 같은 URL은 번호를 모아 하나로 묶는다. """
-    cited = {int(n) for n in re.findall(r"\[(\d+)\]", text)}
+    # [1], [1, 2], [1-3] 모두 받는다. 숫자·쉼표·공백·-만 있는 대괄호만 인용으로 본다
+    cited = set()
+    for inside in re.findall(r"\[([\d,\s-]+)\]", text):
+        cited.update(int(n) for n in re.findall(r"\d+", inside))
 
     grouped = {}
     for i, hit in enumerate(hits, start=1):

@@ -22,10 +22,13 @@ for message in st.session_state.messages:
 if question := st.chat_input("Hugging Face 모델에 대해 물어보세요."):
     user_message = {"role": "user", "content": question}
     render_message(user_message)
-    st.session_state.messages.append(user_message)
 
-    with st.spinner("문서를 찾아 답변하는 중..."):
-        result = answer(question)
+    try:
+        with st.spinner("문서를 찾아 답변하는 중..."):
+            result = answer(question)
+    except Exception as e:
+        st.error(f"답변 중 오류가 났습니다 ({type(e).__name__}). 잠시 후 다시 질문해 주세요.")
+        st.stop()
 
     bot_message = {
         "role": "assistant",
@@ -33,4 +36,6 @@ if question := st.chat_input("Hugging Face 모델에 대해 물어보세요."):
         "sources": result["sources"],
     }
     render_message(bot_message)
+    # 성공했을 때만 질문과 답을 함께 저장 → 답 없는 질문이 기록에 남지 않음
+    st.session_state.messages.append(user_message)
     st.session_state.messages.append(bot_message)

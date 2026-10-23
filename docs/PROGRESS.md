@@ -33,11 +33,12 @@
 - [x] 2-2. 청크 + 저장: `chunker.py`(split_document) → `vectordb.py`(get_collection) → `indexer.py`(index_document) + `scripts/index_raw.py`. 37개 문서 → 509청크, 두 번 실행해도 509 (고정 id + upsert)
 - [x] 2-3. 검색: `search()`(실험용, 항상 K개) + `retrieve()`(`MAX_DISTANCE` 이하만, 빈 리스트 = 근거 없음)
 - [x] 2-4. 근거 달린 답변: `rag/generator.py`의 `answer()`. 문서에 [번호] 붙여 전달, 출처는 코드가 메타데이터에서 붙임, 근거 없으면 LLM 호출 없이 거절
-- [x] 2-5. 모델 요약 조각: `chunker.py`의 `build_summary_text()`, id `{model_id}::summary`, `chunk_type` summary/body. 546청크. 사실 하나당 영어+한국어 문장, 언어는 개수만 (새 형식의 거리 측정은 미실시)
+- [x] 2-5. 모델 요약 조각: `chunker.py`의 `build_summary_text()`, id `{model_id}::summary`, `chunk_type` summary/body. 546청크. 사실 하나당 영어+한국어 문장, 언어는 개수만
 
 ### 3단계: Streamlit UI
 - [x] 3-1. 기본 채팅 화면 + `answer()` 연결: `session_state.messages`에 `{role, content, sources}` dict로 저장, `render_message` 하나로 새 메시지·이전 대화 모두 그림
 - [x] 3-2. 출처 표시 정리: `generator.py`의 `cited_sources()`가 답변 속 `[번호]`만 남기고 같은 URL은 번호를 모음(번호는 다시 매기지 않음). 인용이 0개면 거절
+- [x] 3-3. 인용 형식·에러 처리: `[1, 2]`·`[1-3]`도 인용으로 인식(숫자·쉼표·공백·`-`만 든 대괄호), 프롬프트에 `[1][2]` 형식 지정. `answer()` 실패 시 `st.error` + `st.stop()`, 성공했을 때만 질문·답을 기록에 저장
 ### 4단계: 외부 검색 → 저장 → 재질문 시 내부로 답변 **← 현재**
 ### 5단계: 답변 캐시 (`CACHE_THRESHOLD`는 실험으로 정하기)
 ### 6단계: 근거 검증, 파일 업로드, 만료 처리
@@ -101,6 +102,7 @@
 - YAML Norway problem: `language`의 `no`(노르웨이어)가 `False`로 읽힘 (whisper 7개). `"no" if x is False else x`로 복원
 - 응답 시간(2-4): 근거 있는 질문 15~45초 (gpt-5-nano 추론). 추론 강도 옵션은 API 지원 여부 미확인
 - 비교 질문의 한계(3-2 확인): "gpt-oss-20b와 120b의 차이"에 120b 조각만 검색돼 "20b 정보 없음"으로 답함. 질문 하나를 임베딩 하나로 검색하면 한쪽 모델로 쏠린다
+- 개수·목록 질문의 한계(2026-10-23): "라이선스가 mit인 모델은 몇 개야" → 1등 거리 0.662로 거절. 실제 raw 기준 mit 13 / apache-2.0 20 / 없음 4. 벡터 검색은 TOP_K개만 보므로 전체를 셀 수 없고, 통과했다면 틀린 개수에 출처가 붙었을 것 → 거절이 맞음. 지원하려면 메타데이터에 `license` 추가 + `where` 필터 집계 + 질문 분류 필요 (범위 밖)
 - 0은 빈 값이 아니다: `downloads=0`을 `if not value`로 판단하면 덮어쓰게 됨
 - 원본 수정 시각(`lastModified`) ≠ 수집 시각. HF는 `sha`로, 웹·업로드는 본문 해시로 변경 감지
 
@@ -135,4 +137,5 @@
 - 컴프리헨션의 `if`: 뒤에 오면 거르기(`[x for x in L if c]`), 앞에 오면 바꾸기(`[a if c else b for x in L]`).
 - Streamlit은 입력마다 스크립트 전체를 다시 실행한다. 남겨야 하는 값(대화 목록)은 `st.session_state`에 두고, `if 키 not in`으로 처음 한 번만 초기화한다.
 - 기준값 실험에는 정답 라벨이 필요하다. "답 없음 · 같은 분야" 질문이 기준값을 실제로 시험한다(무관한 질문은 어떤 값으로도 걸러짐).
+- 벡터 검색은 "비슷한 것"을 찾고, 개수·목록 질문은 "조건에 맞는 전부"를 세야 한다. 집계는 RAG가 아니라 메타데이터 필터의 일이다.
 - LangChain `invoke`는 튜플·dict·Message 객체를 모두 같은 Message로 바꾼다. `{"messages": ...}`는 에이전트용 입력이다.
