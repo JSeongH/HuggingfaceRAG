@@ -1,42 +1,89 @@
-import streamlit as st
-from huggingfacerag.rag.generator import answer
+import time
 
+import streamlit as st
+
+from huggingfacerag import config
+from huggingfacerag.ingest.collector import indexed_model_ids
+from huggingfacerag.rag.generator import answer
+from huggingfacerag.store.vectordb import get_cache_collection, get_collection
+
+
+# 처음 화면의 예시 질문 (화면 문구라 config가 아니라 여기에 둔다 — 프롬프트를 generator.py에 둔 것과 같은 이유)
+EXAMPLE_QUESTIONS = [
+    "gpt-oss-20b와 gpt-oss-120b의 차이를 알려줘.",
+    "whisper-large-v3는 몇 개의 언어를 지원해?",
+    "Llama 3의 라이선스는 뭐야?",
+    "Qwen2.5-7B는 어떤 언어를 지원해?",
+]
+
+st.set_page_config(page_title="오픈소스 AI 모델 검색기", page_icon="🤗", layout="centered")
+
+
+def knowledge_stats() -> dict:
+    """ 사이드바 숫자. 측정 결과 8ms라 따로 기억(cache)하지 않고 매번 센다 """
+    return {
+        "models": len(indexed_model_ids()),
+        "chunks": get_collection().count(),
+        "cache": get_cache_collection().count(),
+    }
+
+
+def submit_example(question: str) -> None:
+    """ 예시 버튼 콜백. 다음 실행에서 본문이 한 번만 꺼내 쓴다 """
+    st.session_state.pending_question = question
+
+
+def clear_chat() -> None:
+    st.session_state.messages = []
+    st.session_state.pop("pending_question", None)
+
+
+def render_badges(message: dict) -> None:
+    """ 이 답이 어떻게 만들어졌는지 한 줄로 (요구사항 1·2가 보이게) """
+    if message.get("cached"):
+        st.badge("⚡ 이전 답변 재사용", color="green")
+    collected = message.get("collected")
+    if collected and collected["added"]:
+        st.badge(f"🔎 외부에서 모델 {len(collected['added'])}개 수집·저장", color="orange")
+    if message.get("removed"):
+        st.badge(f"🔍 근거 미확인 문장 {message['removed']}개 제외", color="gray")
+    if message.get("elapsed") is not None:
+        st.badge(f"⏱ {message['elapsed']:.1f}초", color="blue")
+
+
+def render_sources(sources: list[dict]) -> None:
+    with st.expander(f"📚 출처 {len(sources)}개", expanded=True):
+        for source in sources:
+            nos = "".join(f"[{n}]" for n in source["nos"])
+            st.markdown(f"**{nos}** [{source['title']}]({source['url']})")
 
 
 def render_message(message: dict) -> None:
     """ 대화 하나(user 또는 assistant)를 말풍선으로 그린다. """
-    with st.chat_message(message["role"]):
+    avatar = "🙋" if message["role"] == "user" else "🤗"
+    with st.chat_message(message["role"], avatar=avatar):
         st.markdown(message["content"])
-        for source in message.get("sources", []):
-            nos = "".join(f"[{n}]" for n in source["nos"])
-            st.markdown(f"{nos} [{source['title']}]({source['url']})")
-        if message.get("removed"):
-            st.caption(f"🔍 근거를 확인하지 못한 문장 {message['removed']}개는 빼고 보여 드렸어요.")
-        if message.get("cached"):
-            st.caption("⚡ 비슷한 이전 질문의 답변을 바로 가져왔어요.")
-        collected = message.get("collected")
-        if collected and collected["added"]:
-            # 요구사항 1이 보이게: 외부 검색 → 저장 → 다음엔 내부 문서로 답함
-            st.caption(f"🔎 외부에서 모델 {len(collected['added'])}개를 새로 수집해 저장했어요. 다음 질문부터는 내부 문서로 바로 답해요.")
+        if message["role"] != "assistant":
+            return
+        if message.get("sources"):
+            render_sources(message["sources"])
+        else:
+            # 거절: 근거가 없으면 답하지 않는다 (요구사항 2)
+            st.caption("💡 모델 이름을 정확히 넣어 다시 물어보세요. 처음 보는 모델이면 Hugging Face에서 찾아 저장합니다.")
+        render_badges(message)
 
 
-st.title("오픈소스 AI 모델 검색기")
-if "messages" not in st.session_state:
-    st.session_state.messages = []
-
-for message in st.session_state.messages:
-    render_message(message)
-
-if question := st.chat_input("Hugging Face 모델에 대해 물어보세요."):
+def ask(question: str) -> None:
     user_message = {"role": "user", "content": question}
     render_message(user_message)
-
     try:
+        start = time.perf_counter()
         with st.spinner("문서를 찾는 중... (처음 보는 모델이면 외부에서 수집하느라 1분 정도 걸릴 수 있어요)"):
             result = answer(question)
+        elapsed = time.perf_counter() - start
     except Exception as e:
         st.error(f"답변 중 오류가 났습니다 ({type(e).__name__}). 잠시 후 다시 질문해 주세요.")
-        st.stop()
+        return   # st.stop() 대신: 아래 사이드바는 계속 그린다. 실패한 질문은 기록에 남기지 않음
 
     bot_message = {
         "role": "assistant",
@@ -45,8 +92,58 @@ if question := st.chat_input("Hugging Face 모델에 대해 물어보세요."):
         "collected": result["collected"],
         "cached": result["cached"],
         "removed": result["removed"],
+        "elapsed": elapsed,
     }
     render_message(bot_message)
     # 성공했을 때만 질문과 답을 함께 저장 → 답 없는 질문이 기록에 남지 않음
     st.session_state.messages.append(user_message)
     st.session_state.messages.append(bot_message)
+
+
+# ---------- 본문 ----------
+st.title("🤗 오픈소스 AI 모델 검색기")
+st.caption("Hugging Face 모델의 라이선스·지원 언어·용도·차이를 물어보세요. 답변마다 근거 문서를 함께 보여 드립니다.")
+
+if "messages" not in st.session_state:
+    st.session_state.messages = []
+
+# 직접 입력과 예시 버튼을 한 경로로: 예시는 pop으로 한 번만 쓰여 rerun·오류 뒤 다시 보내지 않는다
+# 예시를 먼저 꺼내 둔다 → 직접 입력이 함께 들어와도 예시가 남아 다음에 다시 보내지지 않음. 직접 입력이 우선
+pending = st.session_state.pop("pending_question", None)
+question = st.chat_input("Hugging Face 모델에 대해 물어보세요.") or pending
+
+if not st.session_state.messages and not question:
+    st.markdown("##### 이런 걸 물어볼 수 있어요")
+    cols = st.columns(2)
+    for i, example in enumerate(EXAMPLE_QUESTIONS):
+        cols[i % 2].button(example, key=f"example_{i}", on_click=submit_example, args=(example,), use_container_width=True)
+
+for message in st.session_state.messages:
+    render_message(message)
+
+if question:
+    ask(question)
+
+# ---------- 사이드바 (답변 처리 뒤에 그려 방금 저장한 것까지 반영) ----------
+with st.sidebar:
+    st.header("🤗 이 챗봇은")
+    st.markdown(
+        "Hugging Face **모델 카드**를 근거로 답합니다.\n\n"
+        "1. 저장된 문서에서 근거를 찾고\n"
+        "2. 처음 보는 모델이면 Hugging Face에서 **수집·저장**하고\n"
+        "3. 비슷한 질문은 **이전 답변**으로 바로 답합니다.\n\n"
+        "모든 답변에는 **출처**가 붙고, 근거가 없으면 답하지 않습니다."
+    )
+    st.divider()
+    try:
+        stats = knowledge_stats()
+        # 좁은 사이드바에 3칸이면 "1,734"가 잘려서(화면 캡처로 확인) 2칸 + 아래 1줄로
+        col1, col2 = st.columns(2)
+        col1.metric("모델", stats["models"])
+        col2.metric("캐시", stats["cache"])
+        st.metric("근거 조각", f"{stats['chunks']:,}")
+    except Exception as e:
+        st.caption(f"⚠️ 지식 현황을 불러오지 못했어요 ({type(e).__name__}). 질문은 계속할 수 있어요.")
+    st.caption(f"답변 {config.CHAT_MODEL} · 임베딩 {config.EMBEDDING_MODEL}")
+    st.divider()
+    st.button("🗑 대화 지우기", on_click=clear_chat, use_container_width=True)

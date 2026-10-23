@@ -1,0 +1,5 @@
+[theme]
+primaryColor = "#FF9D00"              # Hugging Face 주황
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#FFF7E6"
+textColor = "#1F2937"
