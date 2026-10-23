@@ -1,3 +1,5 @@
+import re
+
 from huggingface_hub import HfApi
 
 from huggingfacerag import config
@@ -26,10 +28,36 @@ def extract_model_keyword(question: str) -> str | None:
 
 
 def search_hub_models(keyword: str) -> list[str]:
-    """ 이름에 keyword가 들어간 모델을 다운로드 순으로 찾아 model_id 목록을 돌려준다. """
-    models = HfApi().list_models(
+    """ 저장할 후보 model_id 목록. (순서 유지, 중복 제거)
+        ① 전체 검색 상위 EXTERNAL_SEARCH_LIMIT개 (조직 무관)
+        ② 1등 모델의 조직(공식 조직)에서 이름에 keyword가 들어간 다른 버전들 """
+    api = HfApi()
+    top_ids = [m.id for m in api.list_models(
         search=keyword,
         sort="downloads",
         limit=config.EXTERNAL_SEARCH_LIMIT,
-    )
-    return [m.id for m in models]
+    )]
+    if not top_ids:
+        return []
+
+    official_org = top_ids[0].split("/")[0]
+    family_ids = [m.id for m in api.list_models(
+        author=official_org,
+        search=keyword,
+        sort="downloads",
+        limit=config.EXTERNAL_FAMILY_LIMIT,
+    )]
+    return list(dict.fromkeys(top_ids + family_ids))
+
+
+def normalize_name(name: str) -> str:
+    """ 소문자로 바꾸고 -, _, 공백을 모두 -로 통일한다. ('.'은 버전 구분이라 남긴다) """
+    return re.sub(r"[-_\s]+", "-", name.lower())
+
+
+def matches_model(model_id: str, keyword: str) -> bool:
+    """ 모델 이름(조직 제외)에 keyword가 경계에 맞게 들어 있는지 본다.
+        Llama-3 → Meta-Llama-3-8B ✅ / Llama-3.1-8B ❌ (뒤에 .1이 붙으면 다른 버전) """
+    name = normalize_name(model_id.split("/")[-1])
+    pattern = rf"(^|-){re.escape(normalize_name(keyword))}($|-)"
+    return re.search(pattern, name) is not None
