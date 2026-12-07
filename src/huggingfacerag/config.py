@@ -16,9 +16,10 @@ VECTORDB_DIR = DATA_DIR / "vectordb"
 load_dotenv(ROOT_DIR / ".env")
 
 
-# ---------- OpenAI 호환 API ----------
+# ---------- LLM API (OpenAI 호환) ----------
+# 키와 주소는 .env에서 읽는다. 주소를 비워 두면 OpenAI 공식 API를 쓴다 (OpenAI 호환 게이트웨이면 그 주소를 넣는다)
 LLM_API_KEY = os.getenv("LLM_API_KEY")
-LLM_BASE_URL = "https://api.openai.com/v1"
+LLM_BASE_URL = os.getenv("LLM_BASE_URL") or "https://api.openai.com/v1"
 if not LLM_API_KEY:
     # RuntimeError의 하위 클래스라 scripts/check_setup.py의 except RuntimeError도 그대로 잡는다
     raise MissingKeyError("LLM_API_KEY가 없습니다. .env 파일을 확인해주세요.")
